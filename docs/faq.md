@@ -67,14 +67,27 @@ refusal rather than a silent partial enrollment. See
 
 ## What isn't implemented yet?
 
-The initrd-time surface beyond `remoteUnlock.*` — unlock members, the
-initrd console keymap — is real, evidenced, and deliberately deferred rather
-than guessed at, called out explicitly in the module's own SCOPE block
-rather than silently missing. See `modules/nixboot.nix`'s header.
+The **initrd console keymap** is real and evidenced from the same source
+audit `remoteUnlock.*` and `secureBoot.*` were ported from, but is not
+implemented in this repo at all yet — called out explicitly in the module's
+own SCOPE block rather than silently missing. See `modules/nixboot.nix`'s
+header.
 
-`extraEntries.*` (second, non-default UKIs on the same ESP) was the other
-deferred piece as of the previous revision of this page — it is now
-implemented in `modules/extra-entries.nix`. See the next question.
+The initrd-time **LUKS/ZFS unlock-member** surface (opening the disks that
+back the root/data filesystems, in stage 1) is NOT this module's job at
+all, and never will be — nixboot has no member list of its own to attach
+that mechanism to (see `remoteUnlock`'s own "CROSS-MODULE COUPLING" comment
+in `modules/nixboot.nix`). That mechanism now lives in
+[nixluks](https://github.com/julian-corbet/nixluks-corbet-ch)'s
+`volumes.<name>.initrdUnlock.*` — a previous revision of this page listed
+it as a nixboot gap; it was actually a gap between two repos each pointing
+at the other, now closed on nixluks's side.
+
+`extraEntries.*` (second, non-default UKIs on the same ESP) and
+`remoteUnlock.*` (headless in-initrd SSH, sealed or plaintext host key) were
+the other deferred pieces as of earlier revisions of this page — both are
+now implemented, in `modules/extra-entries.nix` and `modules/nixboot.nix`
+respectively. See the next question, and CONTRACT.md's B21–B24.
 
 ## What is `nixboot.extraEntries`, and how is it different from a normal
 generation?
@@ -106,3 +119,40 @@ make a signed extra entry impossible on precisely the hosts most likely to
 want one. `sign.pkiBundle` defaults to `secureBoot.pkiBundle` (the same bare
 path fact, with no dependency on `secureBoot.enable` either) but can point
 anywhere. See `modules/extra-entries.nix`'s `sign.enable` option doc.
+
+## Why does `loader.program = "limine"` refuse `secureBoot.enable`,
+`bootCounting.tries`, `loader.graceful`, `loader.selfHeal` and
+`loader.consoleMode` instead of just doing something reasonable with them?
+
+Because none of the five have a reasonable thing to do under limine, and
+this module's whole reason for existing is refusing to pretend otherwise.
+`secureBoot`/`bootCounting` are built entirely around lanzaboote's
+per-generation UKI signing and stub-side boot counting; limine's own Secure
+Boot model signs the loader binary *once* and enrolls a hash of the
+*entire* config instead — a different trust boundary, not a smaller
+version of the same one. `graceful` and `selfHeal` both hardcode `bootctl`,
+a binary limine never touches (running `bootctl install` against a
+limine-owned ESP would actively install systemd-boot's own EFI stub over
+whatever limine placed there, not merely no-op). `consoleMode` writes
+`boot.loader.systemd-boot.consoleMode`, an option limine never reads at
+all. Every one of these is asserted rather than silently ignored — the
+exact "setting requested, quietly not applied" bug class B4 already refuses
+for `bootCounting.tries` on a non-lanzaboote host. See
+`loader.program`'s own doc in `modules/nixboot.nix` and CONTRACT.md's
+B18–B19.
+
+## What does the system-manager backend (`systemManagerModules.nixboot`) actually cover?
+
+Much less than the NixOS module, on purpose. system-manager has no
+`boot.*` option surface and no `system.build.toplevel` to chainload — a
+system-manager host boots its own pacman-managed kernel, not a Nix-built
+generation — so `remoteUnlock`, `secureBoot`, `generations.keep`,
+`extraEntries`, and every systemd-boot/lanzaboote-specific knob have no
+counterpart there at all. What *is* soundly possible: rendering a
+limine.conf header, installing the limine EFI loader, optionally enrolling
+a config hash, and optionally registering a firmware NVRAM entry (reusing
+the exact same idempotent registrar `extraEntries.*.bootEntry` uses). The
+menu entries themselves are the operator's own text — a system-manager
+host's installed kernels are pacman/mkinitcpio state this module has no
+visibility into. See `modules/system-manager-limine.nix`'s header and
+CONTRACT.md's B20.
