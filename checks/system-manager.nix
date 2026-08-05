@@ -1,40 +1,19 @@
-# checks/system-manager.nix
-#
-# EVAL-TIME checks for modules/system-manager-limine.nix -- the same `lib.evalModules` + stubbed
-# option-surface technique nixarch's own checks/default.nix uses for ITS system-manager modules
-# (see that file's own header): no real system-manager flake input, since this only needs to
-# prove the module's OWN option surface renders correctly, and a real system-manager evaluation
-# is exactly the kind of expensive, unnecessary dependency the measured-cost rule this repo's own
-# design work was built on argues against pulling in for a check that does not need it.
-#
-# `assertionFails` below proves nixboot's OWN assertion CONDITION is correct -- that this
-# module's contributed `assertions` entries evaluate to `assertion = false` exactly when they
-# should. It does NOT prove a real `system-manager switch` actually refuses to apply a bad
-# config: that enforcement lives in the real system-manager tool's own build, not in this stub.
-# Contrast with the NixOS backend's checks/default.nix, whose `evalFailsBuild` proves the
-# STRONGER claim by forcing `system.build.toplevel` -- that works there because nixpkgs' own
-# `nixos/lib/eval-config.nix` wires `config.assertions` into a real throw for free; a bare
-# `lib.evalModules` stub has no such wiring, and building a second one here would mean
-# re-implementing (and maintaining, and risking drift from) system-manager's own assertion-
-# enforcement mechanism, sight unseen -- worse than being honest about the boundary.
+# Eval-time checks for the system-manager systemd-boot/UKI backend. A small option-surface stub
+# is enough here: these tests prove generated declarations and guards without pretending a real
+# Arch ESP or firmware can be exercised in a Nix evaluation.
 { pkgs }:
 let
   lib = pkgs.lib;
 
-  renderLimineHeader = import ../lib/render-limine-header.nix { inherit lib; };
-
-  # Stub of the surface only system-manager itself provides: `systemd.services` and
-  # `environment.systemPackages` (the same two nixarch's own checks/default.nix stubs), plus
-  # `assertions`/`warnings` -- nixarch's own system-manager modules never emit either, so its
-  # stub has no need to declare them, but this module does. Shaped exactly like nixpkgs' own
-  # `nixos/modules/misc/assertions.nix` so a real system-manager evaluation (which, being
-  # NixOS-module-shaped, does carry that module) sees the identical option, not a look-alike.
   systemManagerSurfaceStub = { lib, ... }: {
     options = {
       systemd.services = lib.mkOption { type = lib.types.attrsOf lib.types.attrs; default = { }; };
-      environment.systemPackages = lib.mkOption { type = lib.types.listOf lib.types.package; default = [ ]; };
+      environment.etc = lib.mkOption { type = lib.types.attrsOf lib.types.attrs; default = { }; };
       assertions = lib.mkOption { type = lib.types.listOf lib.types.unspecified; default = [ ]; };
-      warnings = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
+      nixcpu.packages.bootMicrocode = {
+        archPackage = lib.mkOption { type = lib.types.nullOr lib.types.str; default = null; };
+        vendor = lib.mkOption { type = lib.types.nullOr (lib.types.enum [ "amd" "intel" ]); default = null; };
+      };
     };
   };
 
@@ -42,131 +21,244 @@ let
     modules = [ systemManagerSurfaceStub { _module.args.pkgs = pkgs; } ] ++ modules;
   }).config;
 
-  evalLimine = extraConfig: evalMod [ ../modules/system-manager-limine.nix extraConfig ];
+  evalBoot = extra: evalMod [ ../modules/system-manager-systemd-boot.nix extra ];
+  assertionFails = extra:
+    let cfg = evalBoot extra;
+    in lib.any (assertion: !assertion.assertion) cfg.assertions;
 
-  check = name: ok: detail: { inherit name ok detail; };
+  base = {
+    nixcpu.packages.bootMicrocode = {
+      archPackage = "intel-ucode";
+      vendor = "intel";
+    };
 
-  assertionFails = extraConfig:
-    let cfg = evalLimine extraConfig;
-    in lib.any (a: !a.assertion) cfg.assertions;
-
-  minimalConfigText = "/Test\n  comment: test\n  protocol: linux\n  kernel_path: boot():/vmlinuz\n";
-
-  minimalEnable = {
-    nixboot.limine = {
+    nixboot.systemdBoot = {
       enable = true;
-      efiVariables = "removable";
-      configText = minimalConfigText;
+      kernels = [
+        {
+          package = "linux-cachyos";
+          packageBase = "linux-cachyos";
+          headersPackage = "linux-cachyos-headers";
+          id = "cachyos";
+        }
+        {
+          package = "linux-cachyos-lts";
+          packageBase = "linux-cachyos-lts";
+          headersPackage = "linux-cachyos-lts-headers";
+          id = "cachyos-lts";
+        }
+      ];
+      kernelCmdline = "rd.luks.name=example=cryptroot root=/dev/mapper/cryptroot rw";
     };
   };
 
-  cfgDefault = evalLimine minimalEnable;
-
-  cfgWriteVariant = evalLimine (lib.recursiveUpdate minimalEnable {
-    nixboot.limine.efiVariables = "write";
+  disabled = evalBoot { };
+  declared = evalBoot base;
+  missingMicrocode = assertionFails (lib.recursiveUpdate base {
+    nixcpu.packages.bootMicrocode = {
+      archPackage = null;
+      vendor = null;
+    };
+  });
+  staged = evalBoot (lib.recursiveUpdate base { nixboot.systemdBoot.stage.enable = true; });
+  stagedSecure = evalBoot (lib.recursiveUpdate base {
+    nixboot.systemdBoot = {
+      stage.enable = true;
+      secureBoot = {
+        enable = true;
+        sbctlConfig = "/run/nixboot/secure-boot/sbctl.conf";
+      };
+    };
+  });
+  cutover = evalBoot (lib.recursiveUpdate base {
+    nixboot.systemdBoot = {
+      stage.enable = true;
+      cutover.enable = true;
+    };
+  });
+  retirement = evalBoot (lib.recursiveUpdate base {
+    nixboot.systemdBoot = {
+      stage.enable = true;
+      cutover.enable = true;
+      retireLimine = {
+        enable = true;
+        legacyArtifacts = [ "/boot/limine.conf" ];
+        protectedPaths = [ "/boot/EFI/Linux/nixrescue.efi" ];
+      };
+    };
   });
 
-  cfgDisabled = evalMod [ ../modules/system-manager-limine.nix ];
-
-  install = "nixboot-limine-install";
-  verify = "nixboot-limine-verify";
-  registerBootEntry = "nixboot-limine-register-boot-entry";
+  check = name: ok: detail: { inherit name ok detail; };
+  stage = "nixboot-systemd-boot-stage";
+  verify = "nixboot-systemd-boot-verify";
+  cutoverUnit = "nixboot-systemd-boot-cutover";
+  retireLimineUnit = "nixboot-systemd-boot-retire-limine";
+  pacmanHook = "pacman.d/hooks/95-nixboot-systemd-boot.hook";
 
   results = [
-    # --- rendering: the pure header function itself (B18-equivalent for this backend) --------
-    (check "header/editor-always-rendered-timeout-omitted-when-null"
-      (renderLimineHeader { timeout = null; editor = false; } == "editor_enabled: no")
-      "got: ${builtins.toJSON (renderLimineHeader { timeout = null; editor = false; })}")
+    (check "disabled/no-units-or-native-package-selection"
+      (disabled.systemd.services == { } && disabled.nixboot.systemdBoot.archPackages == [ ])
+      "units: ${builtins.toJSON (builtins.attrNames disabled.systemd.services)}")
 
-    (check "header/timeout-rendered-when-set-editor-yes-when-true"
-      (renderLimineHeader { timeout = 7; editor = true; } == "timeout: 7\neditor_enabled: yes")
-      "got: ${builtins.toJSON (renderLimineHeader { timeout = 7; editor = true; })}")
+    (check "declared/native-package-selection-is-complete"
+      (lib.all (package: lib.elem package declared.nixboot.systemdBoot.archPackages) [
+        "mkinitcpio" "systemd-ukify" "sbctl" "efibootmgr" "linux-firmware"
+        "intel-ucode"
+        "linux-cachyos" "linux-cachyos-headers" "linux-cachyos-lts" "linux-cachyos-lts-headers"
+      ])
+      "packages: ${builtins.toJSON declared.nixboot.systemdBoot.archPackages}")
 
-    # --- disabled: a clean no-op, same contract as the NixOS backend's own no-entries case ----
-    (check "disabled/no-nixboot-limine-units"
-      (!(lib.any (n: lib.hasPrefix "nixboot-limine-" n) (builtins.attrNames cfgDisabled.systemd.services)))
-      "systemd.services keys: ${builtins.toJSON (builtins.attrNames cfgDisabled.systemd.services)}")
+    (check "declared/microcode-must-come-from-nixcpu"
+      missingMicrocode
+      "an enabled NixBoot backend without nixcpu.packages.bootMicrocode.archPackage must fail")
 
-    # --- enabled: install + verify units exist, correctly ordered and NOT boot/sysinit-wanted -
-    (check "enabled/install-service-exists"
-      (cfgDefault.systemd.services ? "${install}")
-      "systemd.services keys: ${builtins.toJSON (builtins.attrNames cfgDefault.systemd.services)}")
-
-    (check "enabled/install-wantedBy-multi-user-target-not-sysinit"
-      (cfgDefault.systemd.services.${install}.wantedBy == [ "multi-user.target" ])
-      "got: ${builtins.toJSON cfgDefault.systemd.services.${install}.wantedBy}")
-
-    (check "enabled/verify-service-exists-ordered-after-install"
-      (cfgDefault.systemd.services ? "${verify}"
-        && lib.elem "${install}.service" cfgDefault.systemd.services.${verify}.after)
-      "verify.after: ${builtins.toJSON (cfgDefault.systemd.services.${verify}.after or [ ])}")
-
-    (check "enabled/verify-script-checks-shadow-path-and-efi-intactness"
+    (check "declared/no-stage-units-before-explicit-gate"
       (
-        lib.hasInfix "ACTIVE config the moment" cfgDefault.systemd.services.${verify}.script
-        && lib.hasInfix "intact EFI binary" cfgDefault.systemd.services.${verify}.script
+        !(declared.systemd.services ? "${stage}")
+        && !(declared.systemd.services ? "${verify}")
+        && !(declared.environment.etc ? "${pacmanHook}")
       )
-      "nixboot-limine-verify script is missing the shadow-path or EFI-intactness check")
+      "units: ${builtins.toJSON (builtins.attrNames declared.systemd.services)}")
 
-    # --- efiVariables: "removable" registers no NVRAM entry, "write" does -------------------
-    (check "removable/no-register-boot-entry-service"
-      (!(cfgDefault.systemd.services ? "${registerBootEntry}"))
-      "systemd.services keys: ${builtins.toJSON (builtins.attrNames cfgDefault.systemd.services)}")
+    (check "stage/manual-stage-and-verify-units-exist"
+      (staged.systemd.services ? "${stage}" && staged.systemd.services ? "${verify}")
+      "units: ${builtins.toJSON (builtins.attrNames staged.systemd.services)}")
 
-    (check "write/register-boot-entry-service-exists-ordered-after-install"
-      (cfgWriteVariant.systemd.services ? "${registerBootEntry}"
-        && lib.elem "${install}.service" cfgWriteVariant.systemd.services.${registerBootEntry}.after
-        && cfgWriteVariant.systemd.services.${registerBootEntry}.wantedBy == [ "multi-user.target" ])
-      "systemd.services keys: ${builtins.toJSON (builtins.attrNames cfgWriteVariant.systemd.services)}")
+    (check "cutover/manual-unit-verifies-stage-and-replaces-fallback"
+      (
+        cutover.systemd.services ? "${cutoverUnit}"
+        && !(cutover.systemd.services.${cutoverUnit} ? "wantedBy")
+        && lib.hasInfix "restart nixboot-systemd-boot-verify.service" cutover.systemd.services.${cutoverUnit}.script
+        && lib.hasInfix "--variables=yes" cutover.systemd.services.${cutoverUnit}.script
+        && lib.hasInfix "--efi-boot-option-description" cutover.systemd.services.${cutoverUnit}.script
+        && lib.hasInfix "EFI/BOOT/BOOTX64.EFI" cutover.systemd.services.${cutoverUnit}.script
+      )
+      "final cutover unit is missing a manual verification or firmware/fallback gate")
 
-    (check "write/register-boot-entry-relpath-under-efi-limine-not-efi-boot"
-      (lib.hasInfix "/efi/limine/BOOTX64.EFI" cfgWriteVariant.systemd.services.${registerBootEntry}.script)
-      "script: ${cfgWriteVariant.systemd.services.${registerBootEntry}.script}")
+    (check "retire-limine/manual-unit-runs-only-after-proven-systemd-boot"
+      (
+        retirement.systemd.services ? "${retireLimineUnit}"
+        && !(retirement.systemd.services.${retireLimineUnit} ? "wantedBy")
+        && lib.elem "nixboot-systemd-boot-cutover.service" retirement.systemd.services.${retireLimineUnit}.after
+        && lib.hasInfix "BootCurrent" retirement.systemd.services.${retireLimineUnit}.script
+        && lib.hasInfix "BootOrder" retirement.systemd.services.${retireLimineUnit}.script
+        && lib.hasInfix "expected exactly one Limine EFI entry" retirement.systemd.services.${retireLimineUnit}.script
+        && lib.hasInfix "pacman -Rns --noconfirm --nosave" retirement.systemd.services.${retireLimineUnit}.script
+        && lib.hasInfix "90-mkinitcpio-install.hook" retirement.systemd.services.${retireLimineUnit}.script
+        && lib.hasInfix "zz-sbctl.hook" retirement.systemd.services.${retireLimineUnit}.script
+        && lib.hasInfix "/usr/bin/cmp" retirement.systemd.services.${retireLimineUnit}.script
+        && lib.hasInfix "/usr/bin/ln" retirement.systemd.services.${retireLimineUnit}.script
+        && lib.hasInfix "overlaps protected path" retirement.systemd.services.${retireLimineUnit}.script
+      )
+      "Limine retirement lost its manual current-boot, NVRAM, package, or native-hook guard")
 
-    (check "removable/environment-systemPackages-excludes-registrar"
-      (builtins.length cfgDefault.environment.systemPackages == 1)
-      "environment.systemPackages count: ${toString (builtins.length cfgDefault.environment.systemPackages)}")
+    (check "stage/does-not-auto-start-or-overwrite-fallback"
+      (
+        !(staged.systemd.services.${stage} ? "wantedBy")
+        && lib.hasInfix "does not write EFI/BOOT/BOOTX64.EFI" staged.systemd.services.${stage}.script
+        && lib.hasInfix "does not touch NVRAM" staged.systemd.services.${stage}.script
+      )
+      "stage script lost its explicit no-cutover guard")
 
-    (check "write/environment-systemPackages-includes-registrar"
-      (builtins.length cfgWriteVariant.environment.systemPackages == 2)
-      "environment.systemPackages count: ${toString (builtins.length cfgWriteVariant.environment.systemPackages)}")
+    (check "stage/builds-uki-from-native-kernel-pkgbase"
+      (
+        lib.hasInfix "/usr/lib/modules/*" staged.systemd.services.${stage}.script
+        && lib.hasInfix "/usr/bin/mkinitcpio --kernel" staged.systemd.services.${stage}.script
+        && lib.hasInfix "--uki" staged.systemd.services.${stage}.script
+        && lib.hasInfix "-S autodetect" staged.systemd.services.${stage}.script
+        && lib.hasInfix "/var/tmp/nixboot-systemd-boot" staged.systemd.services.${stage}.script
+        && lib.hasInfix "no ESP files were changed" staged.systemd.services.${stage}.script
+        && lib.hasInfix "required_bytes" staged.systemd.services.${stage}.script
+      )
+      "stage script does not render the native mkinitcpio UKI and ESP-capacity contract")
 
-    # --- assertions fire, both directions (requirement: fires when violated, silent when
-    # satisfied -- proved on nixboot's OWN condition, see this file's header for the boundary) --
-    (check "empty-configText/assertion-fires"
-      (assertionFails {
-        nixboot.limine = {
-          enable = true;
-          efiVariables = "removable";
-          configText = "";
+    (check "stage/pacman-hook-rebuilds-ukis-after-native-boot-updates"
+      (
+        staged.environment.etc ? "${pacmanHook}"
+        && staged.environment.etc.${pacmanHook}.replaceExisting
+        # `source` is the Nix store path, not the hook text. Its basename makes the rendered
+        # immutable source observable at eval time; the module's lexical hook text remains the
+        # single source used for that path.
+        && lib.hasSuffix "-95-nixboot-systemd-boot.hook" (toString staged.environment.etc.${pacmanHook}.source)
+      )
+      "NixBoot did not declare the pacman lifecycle hook")
+
+    (check "secure-stage/signs-the-staged-loader-and-ukis"
+      (
+        lib.hasInfix "loader_output=\"$esp/EFI/systemd/systemd-bootx64.efi\"" stagedSecure.systemd.services.${stage}.script
+        && lib.hasInfix "/usr/bin/sbctl --config \"$sbctl_config\" sign -s \"$loader_output\"" stagedSecure.systemd.services.${stage}.script
+        && lib.hasInfix "/usr/bin/sbctl --config \"$sbctl_config\" sign -s \"$output\"" stagedSecure.systemd.services.${stage}.script
+      )
+      "secure stage does not sign every staged EFI artifact through the runtime sbctl configuration")
+
+    (check "secure-stage-without-runtime-sbctl-config-asserts"
+      (assertionFails (lib.recursiveUpdate base {
+        nixboot.systemdBoot = {
+          secureBoot.enable = true;
         };
-      })
-      "expected assertions to contain a failing entry for configText = \"\", but none did")
+      }))
+      "expected secureBoot.enable without secureBoot.sbctlConfig to fail an assertion")
 
-    (check "non-empty-configText/assertion-silent"
-      (!(assertionFails minimalEnable))
-      "expected no failing assertion for a valid config, but at least one fired")
+    (check "secure-cutover-signs-the-final-fallback-loader"
+      (lib.hasInfix "sign -s \"$fallback_output\"" cutover.systemd.services.${cutoverUnit}.script)
+      "secure final cutover does not sign the active fallback loader")
+
+    (check "cutover-without-stage-asserts"
+      (assertionFails (lib.recursiveUpdate base {
+        nixboot.systemdBoot = {
+          cutover.enable = true;
+        };
+      }))
+      "expected cutover.enable without stage.enable to fail an assertion")
+
+    (check "retire-limine-without-cutover-or-artifact-guards-asserts"
+      (assertionFails (lib.recursiveUpdate base {
+        nixboot.systemdBoot = {
+          stage.enable = true;
+          retireLimine.enable = true;
+        };
+      }))
+      "expected Limine retirement without cutover and explicit artifact protection to fail assertions")
+
+    (check "stage-without-explicit-kernel-cmdline-asserts"
+      (assertionFails (lib.recursiveUpdate base {
+        nixboot.systemdBoot = {
+          stage.enable = true;
+          kernelCmdline = null;
+        };
+      }))
+      "expected a stage configuration without kernelCmdline to fail an assertion")
+
+    (check "stage-without-kernels-asserts"
+      (assertionFails (lib.recursiveUpdate base {
+        nixboot.systemdBoot = {
+          stage.enable = true;
+          kernels = [ ];
+        };
+      }))
+      "expected a stage configuration without kernels to fail an assertion")
+
+    (check "duplicate-uki-id-asserts-even-before-stage"
+      (assertionFails (lib.recursiveUpdate base {
+        nixboot.systemdBoot = {
+          kernels = [
+            { package = "linux"; packageBase = "linux"; id = "same"; }
+            { package = "linux-lts"; packageBase = "linux-lts"; id = "same"; }
+          ];
+        };
+      }))
+      "expected duplicate UKI ids to fail an assertion")
   ];
 
-  failed = builtins.filter (r: !r.ok) results;
-
-  report = lib.concatMapStringsSep "\n" (r: "  - ${r.name}: ${r.detail}") failed;
-
-  eval-tests =
-    if failed != [ ]
-    then
-      throw ''
-        nixboot system-manager eval-tests FAILED (${toString (builtins.length failed)}/${toString (builtins.length results)}):
-        ${report}
-      ''
-    else
-      pkgs.runCommand "nixboot-system-manager-eval-tests"
-        { passedCount = toString (builtins.length results); }
-        ''
-          echo "all $passedCount nixboot system-manager eval tests passed"
-          touch $out
-        '';
+  failed = builtins.filter (result: !result.ok) results;
+  report = lib.concatMapStringsSep "\n" (result: "  - ${result.name}: ${result.detail}") failed;
 in
 {
-  system-manager-eval-tests = eval-tests;
+  system-manager-eval-tests =
+    if failed != [ ] then
+      throw "nixboot system-manager eval-tests failed:\n${report}"
+    else
+      pkgs.runCommand "nixboot-system-manager-eval-tests" { } ''
+        echo "all ${toString (builtins.length results)} system-manager eval tests passed" > $out
+      '';
 }

@@ -239,36 +239,56 @@ limine cannot deliver (`modules/nixboot.nix`, the `boot.loader` merge block
 and the assertions block).
 
 **B19 — limine's fixed config search order is a shadow trap `nixboot-verify`
-checks for, on both backends.**
+checks for on the NixOS backend.**
 `<esp.mountPoint>/limine/limine.conf` beats `<esp.mountPoint>/limine.conf`
 in limine's own, non-configurable search order; the loser is ignored
-SILENTLY, not reported as a conflict. `nixboot-verify`'s Check 1 (NixOS)
-and `nixboot-limine-verify` (system-manager, below) both PASS/FAIL on the
-winning path's presence and separately WARN if the shadowed, losing path
-also exists — inert today, but it would become the ACTIVE config the
-instant the winning file ever disappears, with zero warning from limine
+SILENTLY, not reported as a conflict. `nixboot-verify`'s Check 1 PASSes or
+FAILs on the winning path's presence and separately WARNs if the shadowed,
+losing path also exists — inert today, but it would become the ACTIVE config
+the instant the winning file ever disappears, with zero warning from limine
 itself at that moment.
 
-**B20 — The system-manager backend is a deliberately narrow slice, not a
-second copy of the NixOS module.**
-`modules/system-manager-limine.nix` exposes its own `nixboot.limine.*` tree
-— not a reuse of `nixboot.loader.*` — because system-manager has no
-`boot.*` option surface at all, and no `system.build.toplevel` to chainload
-either (a system-manager host boots its own pacman-managed kernel, not a
-Nix-built generation). What it renders: the limine.conf HEADER
-(`timeout`/`editor_enabled`, via the pure `lib/render-limine-header.nix`),
-the loader EFI binary (from `pkgs.limine`), and — if `enrollConfig` is set
-— the config-hash enrollment. What it does NOT do, stated as a ceiling
-rather than faked: generate menu ENTRIES (`configText` is the operator's
-own hand-authored text — a system-manager host's installed kernels are
-pacman/mkinitcpio state, foreign to this module, the same foreign/Nix split
-`nixarch`'s own `modules/foreign-service.nix` draws for other pacman-owned
-services), BIOS/legacy install, or sign the loader binary itself (`sbctl
-sign` — a one-time, human-run operation with no system-manager counterpart
-in this first cut). `efiVariables = "write"` reuses the exact same
-idempotent/self-healing NVRAM registrar the NixOS backend's `extraEntries`
-uses (`lib/register-boot-entry.nix`, extracted specifically so neither
-backend drifts from the other's copy of that logic).
+**B20 — The system-manager backend declares a native systemd-boot + UKI
+chain without pretending the host is NixOS.**
+`modules/system-manager-systemd-boot.nix` exposes
+`nixboot.systemdBoot.*`, not `nixboot.loader.*`, because system-manager has
+no `boot.*` option surface or Nix-built kernel closure. It declares the
+native Arch package set, discovers actual releases under
+`/usr/lib/modules/*/pkgbase`, and builds uniquely-prefixed Type #2 UKIs with
+`mkinitcpio --uki` from an explicitly declared command line. The stage and
+verify units are manual even when declared: staging builds every UKI outside
+the ESP, measures the additional ESP bytes required, and fails with no ESP
+write if they will not fit. Only then does it write a separate
+`EFI/systemd/systemd-bootx64.efi`, `loader.conf`, and NixBoot-owned UKIs; it
+never changes `EFI/BOOT/BOOTX64.EFI`, NVRAM, or Secure Boot enrollment.
+An operator must physically boot the staged loader once before a separately
+reviewed cutover. This is the retained recovery path, not an imperative
+escape hatch: the files, commands, package set, and gates are all declared.
+Once the explicit stage gate is enabled, NixBoot also renders its own
+post-transaction pacman hook: native kernel `pkgbase` or systemd-boot EFI
+updates rerun the declared stage unit, so later upgrades rebuild the same
+UKI set rather than depending on a retired foreign-loader hook.
+
+**B21 — Limine retirement is a separate, post-boot manual operation.** A
+system-manager host may set `nixboot.systemdBoot.retireLimine.enable` only
+with `cutover.enable` and explicit legacy-artifact and protected-path lists.
+Before removing anything, the unit reruns NixBoot verification, requires a
+systemd-boot `BootCurrent` and first `BootOrder` entry, and finds exactly one
+Limine NVRAM path to delete. It masks the generic `mkinitcpio` and `sbctl`
+hooks, removes only declared files/packages, uses `rmdir` only for declared
+empty directories, and checks the protected path hashes afterwards. A staged
+loader or an EFI file alone is never grounds to delete the current loader.
+When Secure Boot signing is enabled, an explicit root-owned runtime
+`secureBoot.sbctlConfig` is mandatory. That configuration is the host's
+secret-delivery boundary: NixBoot invokes `sbctl` through it but never
+materializes or defaults a private-key location. The explicit stage signs its
+separate systemd-boot EFI binary and NixBoot-owned UKIs under that identity;
+it does not sign or replace the active fallback until the separately reviewed
+cutover.
+The optional `cutover.enable` renders a second manual unit only after staging
+is enabled. It reruns stage verification, uses `bootctl install` with EFI
+variables explicitly enabled, and then signs both final loader copies when
+Secure Boot is configured. It never has an automatic systemd dependency.
 
 **B21 — `secureBoot.pkiBundle` / `keySource` actually reach the thing that
 signs UKIs, not just the tools that assume it did.**

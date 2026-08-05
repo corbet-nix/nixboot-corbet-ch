@@ -82,48 +82,80 @@ of this public module.
 
 ## The system-manager backend
 
-`systemManagerModules.nixboot` (`modules/system-manager-limine.nix`) is a
-**separate, deliberately narrow** module for hosts with no `boot.*` option
-surface at all — a plain Arch/CachyOS install managed by
-[system-manager](https://github.com/numtide/system-manager) rather than
-NixOS. It is not a second copy of the module above: system-manager has
-nothing resembling `boot.loader.*`, `boot.initrd.*`, or
-`system.build.toplevel` to chainload, so `remoteUnlock`, `secureBoot`'s
-sbctl/pkiBundle machinery, `generations.keep`, `extraEntries`, and every
-systemd-boot/lanzaboote-specific knob above have **no counterpart here at
-all** — stated plainly as a ceiling, not silently dropped.
+`systemManagerModules.nixboot` (`modules/system-manager-systemd-boot.nix`)
+is a separate backend for a plain Arch/CachyOS host managed by
+[system-manager](https://github.com/numtide/system-manager). It does not
+pretend the host has a NixOS kernel closure: it declares the native
+packages, discovers the installed kernel releases through their `pkgbase`
+files, and builds Type #2 UKIs with `mkinitcpio --uki`.
 
-What it *can* do soundly: render a limine.conf header
-(`timeout`/`editor_enabled`), install the limine EFI loader from
-`pkgs.limine`, optionally enroll a hash of the config
-(`nixboot.limine.enrollConfig`), and optionally register a firmware NVRAM
-boot entry via the exact same idempotent registrar the NixOS backend's
-`extraEntries.*.bootEntry` uses. The menu *entries* themselves
-(`nixboot.limine.configText`) are the operator's own hand-authored text —
-a system-manager host's installed kernels are pacman/mkinitcpio state this
-module has no visibility into, the same foreign/Nix boundary
-[nixarch](https://github.com/julian-corbet/nixarch-corbet-ch)'s own
-`modules/foreign-service.nix` draws for other pacman-owned services:
+The backend is deliberately staged. Merely enabling it selects packages;
+setting `stage.enable` makes manual stage/verify units available, but never
+starts them. Staging first builds all UKIs under `/var/tmp`, measures the
+additional ESP space they require, and fails without changing the ESP when it
+will not fit. Only then does it install `EFI/systemd/systemd-bootx64.efi`, a
+loader configuration, and NixBoot-prefixed UKIs. It does **not** replace
+`EFI/BOOT/BOOTX64.EFI`, change NVRAM, or enroll Secure Boot keys. That gives
+an operator a physical one-shot firmware test before any cutover. Native
+kernel and firmware package names are published as `archPackages` for the consumer's package
+reconciler rather than installed by a second package manager. The matching microcode package comes
+from NixCPU's read-only boot contract, so the vendor is declared once and NixBoot never carries a
+second Intel/AMD string. After the explicit stage gate is enabled, NixBoot also declares the
+post-transaction pacman hook that rebuilds its UKIs when the native kernel or
+systemd-boot EFI artifact changes.
+
+Secure Boot signing is deliberately incomplete until a host supplies an explicit
+root-owned runtime `secureBoot.sbctlConfig` path. NixBoot signs only through that
+configuration; it never receives a private key, invents a default key directory,
+or puts key material in the Nix store. A secure stage signs both its separate
+systemd-boot binary and its NixBoot-owned UKIs; it never signs or replaces the
+current fallback path before the separately reviewed cutover.
+
+`cutover.enable` is a second, independent manual gate. Its unit first reruns
+the stage verification, then uses `bootctl install` with EFI-variable writes
+enabled to replace the active fallback and create the systemd-boot firmware
+entry. It is never enabled automatically and a source declaration keeps it
+off until the staged loader has completed a physical boot test.
+
+`retireLimine.enable` is the final manual gate for a host migrating away from
+Limine. It is available only with a declared cutover and explicit artifact and
+protection lists. The unit verifies the current boot and first `BootOrder`
+entry are systemd-boot, verifies NixBoot's staged artifacts, hashes every
+protected foreign EFI path, masks the generic native artifact hooks, removes
+the one path-matched Limine NVRAM entry and declared legacy files, then checks
+the protected hashes again. It never deletes a directory recursively.
 
 ```nix
 {
   inputs.nixboot.url = "github:julian-corbet/nixboot-corbet-ch";
+  inputs.nixcpu.url = "github:julian-corbet/nixcpu-corbet-ch";
 
   # a system-manager flake's own host config:
-  imports = [ inputs.nixboot.systemManagerModules.default ];
+  imports = [
+    inputs.nixcpu.systemManagerModules.packages
+    inputs.nixboot.systemManagerModules.default
+  ];
 
-  nixboot.limine = {
+  nixcpu = {
     enable = true;
-    efiVariables = "removable";
-    timeout = 5;
-    configText = ''
-      /CachyOS
-          comment: current kernel
-          protocol: linux
-          kernel_path: boot():/vmlinuz-linux-cachyos
-          module_path: boot():/initramfs-linux-cachyos.img
-          cmdline: root=/dev/mapper/root rw
-    '';
+    arch = "x86_64";
+    vendor = "intel";
+    execution = "bare-metal";
+    cores = 8;
+    threads = 8;
+    capabilities.microcode.enable = true;
+  };
+
+  nixboot.systemdBoot = {
+    enable = true;
+    kernels = [{
+      package = "linux-cachyos";
+      packageBase = "linux-cachyos";
+      headersPackage = "linux-cachyos-headers";
+      id = "cachyos";
+    }];
+    kernelCmdline = "rd.luks.name=example=cryptroot root=/dev/mapper/cryptroot rw";
+    stage.enable = true; # units are manual; this does not change firmware state
   };
 }
 ```
@@ -239,9 +271,8 @@ host already uses.
 | `flake.nix` | Flake entry point: `nixosModules.nixboot` / `.default`, `systemManagerModules.nixboot` / `.default`. |
 | `modules/nixboot.nix` | The NixOS module itself. |
 | `modules/extra-entries.nix` | `nixboot.extraEntries.*` — second, non-default UKIs on the same ESP (NixOS only). |
-| `modules/system-manager-limine.nix` | The system-manager backend — `nixboot.limine.*`, a narrower, separate option tree. |
+| `modules/system-manager-systemd-boot.nix` | Staged native systemd-boot and UKI backend for system-manager hosts. |
 | `lib/register-boot-entry.nix` | The idempotent/self-healing NVRAM registrar, shared by both backends. |
-| `lib/render-limine-header.nix` | Pure function rendering the limine.conf header, used by the system-manager backend. |
 | `docs/` | Reader-facing option-surface walkthrough and FAQ. |
 | `CONTRACT.md` | The option surface as a fixed behavioral contract. |
 | `checks/default.nix` | Eval-time tests for the NixOS module (+ one build-level idempotency proof). |
