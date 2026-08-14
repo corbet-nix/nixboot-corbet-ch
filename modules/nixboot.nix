@@ -264,6 +264,13 @@ let
         "microsoft" = "--microsoft";
         "none" = "";
       }.${cfg.secureBoot.opromPolicy};
+      # The first installation of an autogenerate-key host is deliberately unsigned: the
+      # signing key does not exist until generate-sb-keys runs on that host's first boot.
+      # Firmware enrollment must therefore be preceded by the ordinary boot-loader installer,
+      # which re-emits every ESP artifact with the now-present db key.  This is NixOS's
+      # canonical installer handle (and includes nixboot's Lanzaboote retention wrapper when
+      # enabled), rather than a second hand-written lzbt invocation that could drift from it.
+      bootInstaller = config.system.build.installBootLoader;
     in
     pkgs.writeShellApplication {
       name = "nixboot-enroll-sb";
@@ -323,6 +330,13 @@ let
         install -d -m 0700 /var/lib/sbctl
         cp -a "$pki/keys" /var/lib/sbctl/keys
         cp -a "$pki/GUID" /var/lib/sbctl/GUID
+
+        # ORDER IS SECURITY-CRITICAL. On an autogenerate host the ESP is initially unsigned;
+        # enrolling db first would make the next boot reject every existing EFI artifact and
+        # strand the machine in firmware. Re-sign while Setup Mode still permits this boot,
+        # then enroll exactly the key which now verifies the on-disk chain.
+        echo "nixboot-enroll-sb: signing the installed boot chain with the enrollment key..."
+        ${bootInstaller}
 
         sbctl enroll-keys --disable-landlock ${opromFlag}
 
@@ -1440,23 +1454,28 @@ in
               echo "SKIP  loader.program = none, nothing to verify"
             ''}
 
-            # ── Check 1b: the boot-counting completion signal ────────────────
-            # The lanzaboote stub consumes a `+N` attempt suffix, then systemd-bless-boot
-            # marks the entry good after userspace reaches boot-complete.target. A bounded
-            # ESP generation history that deletes the entry of a long-running system leaves
-            # LoaderBootCountPath referring to a file that no longer exists; systemd-bless-boot
-            # then fails every subsequent switch. That is not just red cosmetics: the current
-            # generation is no longer a manual rollback candidate. Check the actual unit state
-            # whenever this module asked lanzaboote to use boot counting, rather than assuming a
-            # `+N` file on disk proves the running entry was blessed.
+            # ── Check 1b: boot counting published a path to bless ─────────────
+            # Blessing itself deliberately runs only AFTER boot-complete.target. This verifier
+            # participates in deciding whether the boot is healthy enough to complete, so it
+            # must not demand that blessing has already happened: doing so deadlocks the health
+            # gate against its own success condition. The separate nixboot-verify-bless unit,
+            # triggered by systemd-bless-boot's OnSuccess below, verifies completion afterwards.
             ${lib.optionalString (cfg.bootCounting.tries != null) ''
-              bless_state="$(LC_ALL=C ${pkgs.systemd}/bin/systemctl show --value --property=ActiveState systemd-bless-boot.service 2>/dev/null || true)"
-              bless_result="$(LC_ALL=C ${pkgs.systemd}/bin/systemctl show --value --property=Result systemd-bless-boot.service 2>/dev/null || true)"
-              if [ "$bless_state" = active ] && [ "$bless_result" = success ]; then
-                echo "PASS  bootCounting: systemd-bless-boot marked this boot good"
+              boot_count_path="$(find /sys/firmware/efi/efivars -maxdepth 1 -name 'LoaderBootCountPath-*' -print -quit 2>/dev/null)"
+              if [ -n "$boot_count_path" ]; then
+                echo "PASS  bootCounting: firmware published LoaderBootCountPath; completion will be verified after systemd-bless-boot"
+              ${lib.optionalString (cfg.loader.efiVariables == "removable") ''
               else
-                echo "FAIL  bootCounting: systemd-bless-boot is state='$bless_state', result='$bless_result' -- the running entry may have been removed from the ESP before it could be blessed; increase generations.keep above the host's rebuilds-per-uptime and perform a controlled reboot"
+                # A removable-media bootstrap enters through EFI/BOOT/BOOT*.EFI, not through
+                # the counted generation UKI itself. Firmware therefore reports no counted
+                # path to bless on that one handoff. Subsequent counted boots publish one.
+                echo "SKIP  bootCounting: removable-media bootstrap reported no LoaderBootCountPath; no counted entry exists to bless on this handoff"
+              ''}
+              ${lib.optionalString (cfg.loader.efiVariables != "removable") ''
+              else
+                echo "FAIL  bootCounting: firmware published no LoaderBootCountPath for this counted boot, so systemd-bless-boot has no entry to mark good"
                 fail=1
+              ''}
               fi
             ''}
 
@@ -1557,13 +1576,28 @@ in
             #     than treating usable key material as implied by this line.
             ${lib.optionalString cfg.secureBoot.sbctlCompat ''
               if command -v sbctl >/dev/null 2>&1; then
-                sbctl_out="$(sbctl status --json 2>&1 || true)"
+                # sbctl's Landlock setup resolves every configured path before running the
+                # read-only status command. On the first autogenerate boot, pkiBundle/GUID does
+                # not exist until enrollment, so that setup exits before status and emits no
+                # JSON at all. The key generator already needs the same narrowly-scoped bypass;
+                # status is read-only, and nixboot verifies its output below rather than trusting
+                # the sandbox setup as evidence that the PKI exists.
+                sbctl_out="$(sbctl --disable-landlock status --json 2>&1 || true)"
                 if ! echo "$sbctl_out" | grep '"installed"' >/dev/null; then
-                  echo "FAIL  secureBoot.sbctlCompat: sbctl returned no status at all -- /etc/sbctl/sbctl.conf is missing, unreadable, or not valid YAML. sbctl exits 0 on a config parse error, so this breaks every sbctl invocation on this host while still looking like success to anything that only checks exit status."
+                  echo "FAIL  secureBoot.sbctlCompat: sbctl returned no status at all -- its config may be missing/unreadable/invalid, or the firmware may not expose usable Secure Boot variables."
                   echo "      sbctl status --json said: $(echo "$sbctl_out" | head -n3 | tr '\n' ' ')"
                   fail=1
                 elif grep -Eq '"installed"[[:space:]]*:[[:space:]]*true' <<< "$sbctl_out"; then
                   echo "PASS  secureBoot.sbctlCompat: sbctl parses /etc/sbctl/sbctl.conf and reports installed"
+                  ${lib.optionalString cfg.secureBoot.enable ''
+                    if grep -Eq '"secure_boot"[[:space:]]*:[[:space:]]*true' <<< "$sbctl_out"; then
+                      echo "PASS  secureBoot.enable: firmware reports Secure Boot enforcement active"
+                    else
+                      echo "FAIL  secureBoot.enable: the configuration requests Secure Boot, but firmware does not report enforcement active (Setup Mode or disabled/unsupported firmware)."
+                      echo "      sbctl status --json said: $(echo "$sbctl_out" | head -n8 | tr '\n' ' ')"
+                      fail=1
+                    fi
+                  ''}
                 else
                   echo "FAIL  secureBoot.sbctlCompat: sbctl parses its config but reports NOT installed -- the keydir that file names does not exist. Check /etc/sbctl/sbctl.conf against secureBoot.pkiBundle."
                   echo "      sbctl status --json said: $(echo "$sbctl_out" | head -n3 | tr '\n' ' ')"
@@ -1752,6 +1786,34 @@ in
             echo "nixboot-verify: every managed boot knob verified against the live system."
           '';
         };
+
+        # systemd-bless-boot is ordered AFTER boot-complete.target by systemd itself. Observe
+        # its successful completion through OnSuccess instead of adding an observer to
+        # boot-complete.target (which would create target -> observer -> bless -> target).
+        systemd.services.systemd-bless-boot = lib.mkIf
+          (cfg.verify.enable && cfg.bootCounting.tries != null)
+          {
+            unitConfig.OnSuccess = "nixboot-verify-bless.service";
+          };
+
+        systemd.services.nixboot-verify-bless = lib.mkIf
+          (cfg.verify.enable && cfg.bootCounting.tries != null)
+          {
+            description = "nixboot: verify boot counting was blessed after boot completion";
+            after = [ "systemd-bless-boot.service" ];
+            serviceConfig.Type = "oneshot";
+            script = ''
+              set -uo pipefail
+              state="$(LC_ALL=C ${pkgs.systemd}/bin/systemctl show --value --property=ActiveState systemd-bless-boot.service 2>/dev/null || true)"
+              result="$(LC_ALL=C ${pkgs.systemd}/bin/systemctl show --value --property=Result systemd-bless-boot.service 2>/dev/null || true)"
+              if [ "$state" = active ] && [ "$result" = success ]; then
+                echo "PASS  bootCounting: systemd-bless-boot marked this boot good"
+              else
+                echo "FAIL  bootCounting: systemd-bless-boot completed in state='$state', result='$result'"
+                exit 1
+              fi
+            '';
+          };
       }
 
       ## ── Remote unlock: common initrd wiring (NIC up + sshd, either path) ──
@@ -1860,6 +1922,19 @@ in
         #     identity and remote unlock remains unavailable until stage 2
         #     seals one after a console boot.
         boot.initrd.systemd.services.sshd.serviceConfig.LoadCredentialEncrypted = [ credName ];
+
+        # LoadCredentialEncrypted deliberately treats a genuinely missing credential as empty.
+        # Without an explicit condition, first-boot sshd therefore starts with HostKey pointing
+        # at a nonexistent file: it cannot authenticate any connection, but it still listens on
+        # port 22. Repeated health probes then accumulate OpenSSH per-source penalties against
+        # that unusable listener and can obscure the normal stage-2 daemon after console unlock.
+        # `%d` is systemd's per-unit credential directory. Credential loading/decryption happens
+        # before ExecCondition, so the three security outcomes remain exact:
+        #   missing (first boot) -> cleanly skipped, no listener;
+        #   present + valid      -> non-empty key, sshd starts;
+        #   present + invalid    -> credential setup hard-fails before this condition.
+        boot.initrd.systemd.services.sshd.serviceConfig.ExecCondition =
+          "${pkgs.coreutils}/bin/test -s %d/${credName}";
 
         # ── BOUND THE FAILED-UNSEAL HAMMER (the DA-lockout defense) ──
         # nixpkgs' initrd-ssh module (nixos/modules/system/boot/initrd-ssh.nix,
