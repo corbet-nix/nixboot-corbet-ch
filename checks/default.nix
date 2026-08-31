@@ -474,6 +474,27 @@ let
       )
       "nixboot-verify script does not reject a firmware loader/declared-ESP UUID mismatch")
 
+    # esp.capacityMiB is sourced from storage's partition geometry. FAT's formatted usable
+    # capacity is smaller than that partition, so comparing the declaration with df's filesystem
+    # size permanently warns on a correct 512 MiB ESP. Keep df for occupancy, but pin the geometry
+    # check to the mounted device so a future tidy-up cannot reintroduce that false positive.
+    (check "verify-script-compares-capacity-with-block-device-not-filesystem"
+      (
+        let
+          script = cfg-capacity-retention.systemd.services.nixboot-verify.script;
+          readsBlockDevice = lib.hasInfix "lsblk --bytes --nodeps --noheadings --output SIZE" script;
+          reportsDeclaredGeometry = lib.hasInfix "mounted block device is 512 MiB" script;
+          avoidsFilesystemGeometry = !(lib.hasInfix "sizeMiB=\"$(df --output=size" script);
+        in
+        readsBlockDevice && reportsDeclaredGeometry && avoidsFilesystemGeometry
+      )
+      (
+        let
+          script = cfg-capacity-retention.systemd.services.nixboot-verify.script;
+        in
+        "nixboot-verify capacity source: readsBlockDevice=${toString (lib.hasInfix "lsblk --bytes --nodeps --noheadings --output SIZE" script)}, reportsDeclaredGeometry=${toString (lib.hasInfix "mounted block device is 512 MiB" script)}, avoidsFilesystemGeometry=${toString (!(lib.hasInfix "sizeMiB=\"$(df --output=size" script))}"
+      ))
+
     (check "verify-script-checks-boot-counting-completion"
       (
         lib.hasInfix "LoaderBootCountPath" cfg-boot-counting.systemd.services.nixboot-verify.script
