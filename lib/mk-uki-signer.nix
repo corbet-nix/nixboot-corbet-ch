@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Runtime UKI signer. The private key and certificate are command-line paths
 # supplied outside evaluation; neither can become a Nix store dependency.
-{ pkgs, name ? "nixboot-sign-uki" }:
+{
+  pkgs,
+  name ? "nixboot-sign-uki",
+}:
 assert builtins.match "^[A-Za-z0-9][A-Za-z0-9._-]*$" name != null;
 pkgs.writeShellApplication {
   inherit name;

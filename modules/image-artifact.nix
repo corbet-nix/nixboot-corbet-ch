@@ -1,12 +1,23 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   cfg = config.nixboot.imageArtifact;
   boot = config.nixboot;
   artifact = import ../lib/mk-systemd-boot-artifact.nix {
     inherit pkgs;
     name = cfg.name;
-    inherit (cfg) role title version entryId sortKey;
+    inherit (cfg)
+      role
+      title
+      version
+      entryId
+      sortKey
+      ;
     inherit (cfg) deviceClass;
     steadyStateHandoff = boot.loader.efiVariables;
     toplevel = config.system.build.toplevel;
@@ -19,11 +30,17 @@ let
   };
 in
 {
+  imports = [ ./image-disk.nix ];
+
   options.nixboot.imageArtifact = {
     enable = lib.mkEnableOption "a checked offline UEFI/systemd-boot artifact for a cloud or VM disk image";
 
     deviceClass = lib.mkOption {
-      type = lib.types.enum [ "nixarch" "nixnas" "nixvps" ];
+      type = lib.types.enum [
+        "nixarch"
+        "nixnas"
+        "nixvps"
+      ];
       description = ''
         Generic device class whose boot projection this artifact carries.
         This is never a provider or machine name. It remains independent of
@@ -39,7 +56,10 @@ in
     };
 
     role = lib.mkOption {
-      type = lib.types.enum [ "primary" "nixrescue" ];
+      type = lib.types.enum [
+        "primary"
+        "nixrescue"
+      ];
       default = "primary";
       description = "The boot role of this artifact. Device class and provider remain independent inputs.";
     };

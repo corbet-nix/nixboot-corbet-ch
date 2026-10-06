@@ -4,9 +4,9 @@ let
   tools = mkPkiArchiveTools { inherit pkgs; };
 in
 pkgs.runCommand "nixboot-pki-archive-tools-contract"
-{
-  nativeBuildInputs = [ pkgs.gnugrep ];
-}
+  {
+    nativeBuildInputs = [ pkgs.gnugrep ];
+  }
   ''
     set -euo pipefail
 

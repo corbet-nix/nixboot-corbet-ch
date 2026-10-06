@@ -1,82 +1,134 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Produce a verifier for a complete raw cloud disk. Expected geometry is data:
 # provider/storage adapters supply it, and nixboot checks rather than guessing.
-{ pkgs
-, name
-, espTree
-, sectorSize
-, espPartitionLabel
-, requiredPartitions
-, imageMaterializer ? null
-, allowedExtraEspFiles ? [ ]
-, bootArtifactManifest ? null
-, rootPathProjection ? null
-,
+{
+  pkgs,
+  name,
+  espTree,
+  sectorSize,
+  espPartitionLabel,
+  requiredPartitions,
+  imageMaterializer ? null,
+  allowedExtraEspFiles ? [ ],
+  bootArtifactManifest ? null,
+  rootPathProjection ? null,
 }:
 let
   lib = pkgs.lib;
   safeName = value: builtins.match "^[A-Za-z0-9][A-Za-z0-9._-]*$" value != null;
   safeLabel = value: builtins.match "^[^\n\r]+$" value != null;
-  guid = value: builtins.match "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$" value != null;
+  guid =
+    value:
+    builtins.match "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$" value
+    != null;
   labels = map (partition: partition.label) requiredPartitions;
   espMatches = lib.filter (partition: partition.label == espPartitionLabel) requiredPartitions;
-  safeEspPath = value: builtins.match "^[A-Za-z0-9][A-Za-z0-9._+/@=-]*$" value != null
-    && !(lib.hasInfix ".." value) && !(lib.hasSuffix "/" value);
-  safeAbsolutePath = value: builtins.match "^/[A-Za-z0-9._+/@=-]+$" value != null
-    && !(lib.hasInfix ".." value) && !(lib.hasSuffix "/" value);
-  rootMatches = if rootPathProjection == null then [ ] else
-  lib.filter (partition: partition.label == rootPathProjection.partitionLabel) requiredPartitions;
-  btrfsSubvolume = if rootPathProjection == null then null else rootPathProjection.btrfsSubvolume or null;
+  safeEspPath =
+    value:
+    builtins.match "^[A-Za-z0-9][A-Za-z0-9._+/@=-]*$" value != null
+    && !(lib.hasInfix ".." value)
+    && !(lib.hasSuffix "/" value);
+  safeAbsolutePath =
+    value:
+    builtins.match "^/[A-Za-z0-9._+/@=-]+$" value != null
+    && !(lib.hasInfix ".." value)
+    && !(lib.hasSuffix "/" value);
+  rootMatches =
+    if rootPathProjection == null then
+      [ ]
+    else
+      lib.filter (partition: partition.label == rootPathProjection.partitionLabel) requiredPartitions;
+  btrfsSubvolume =
+    if rootPathProjection == null then null else rootPathProjection.btrfsSubvolume or null;
   materializerIsAttrs = builtins.isAttrs imageMaterializer;
-  materializerName = if imageMaterializer == null then "raw" else if materializerIsAttrs then imageMaterializer.name or null else null;
-  materializerInputs = if imageMaterializer == null then [ ] else if materializerIsAttrs then imageMaterializer.runtimeInputs or [ ] else [ ];
-  materializerScript = if imageMaterializer == null then null else if materializerIsAttrs then imageMaterializer.script or null else null;
-  partitionLines = lib.concatMapStringsSep "\n"
-    (partition: builtins.toJSON {
+  materializerName =
+    if imageMaterializer == null then
+      "raw"
+    else if materializerIsAttrs then
+      imageMaterializer.name or null
+    else
+      null;
+  materializerInputs =
+    if imageMaterializer == null then
+      [ ]
+    else if materializerIsAttrs then
+      imageMaterializer.runtimeInputs or [ ]
+    else
+      [ ];
+  materializerScript =
+    if imageMaterializer == null then
+      null
+    else if materializerIsAttrs then
+      imageMaterializer.script or null
+    else
+      null;
+  partitionLines = lib.concatMapStringsSep "\n" (
+    partition:
+    builtins.toJSON {
       inherit (partition) label fsType;
       typeGuid = lib.toUpper partition.typeGuid;
-    })
-    requiredPartitions;
+    }
+  ) requiredPartitions;
 in
 assert lib.assertMsg (safeName name) "mkEfiDiskImageVerifier: name must be a safe token";
-assert lib.assertMsg (lib.elem sectorSize [ 512 4096 ])
-  "mkEfiDiskImageVerifier: sectorSize must be 512 or 4096";
+assert lib.assertMsg (lib.elem sectorSize [
+  512
+  4096
+]) "mkEfiDiskImageVerifier: sectorSize must be 512 or 4096";
 assert lib.assertMsg
-  (imageMaterializer == null || (
-    materializerIsAttrs
+  (
+    imageMaterializer == null
+    || (
+      materializerIsAttrs
       && materializerName != null
       && safeName materializerName
       && builtins.isList materializerInputs
       && builtins.isString materializerScript
       && materializerScript != ""
-  )) "mkEfiDiskImageVerifier: imageMaterializer must be null for raw input or an attrset with a safe name, runtimeInputs list, and non-empty script";
-assert lib.assertMsg (requiredPartitions != [ ])
-  "mkEfiDiskImageVerifier: at least one required partition is needed";
-assert lib.assertMsg (lib.length labels == lib.length (lib.unique labels))
-  "mkEfiDiskImageVerifier: required partition labels must be unique";
-assert lib.assertMsg
-  (lib.all
-    (partition:
-    safeLabel partition.label && guid partition.typeGuid && safeName partition.fsType
     )
-    requiredPartitions) "mkEfiDiskImageVerifier: every partition needs a safe label, type GUID, and filesystem name";
-assert lib.assertMsg (lib.length espMatches == 1 && (builtins.head espMatches).fsType == "vfat")
-  "mkEfiDiskImageVerifier: espPartitionLabel must name exactly one required vfat partition";
+  )
+  "mkEfiDiskImageVerifier: imageMaterializer must be null for raw input or an attrset with a safe name, runtimeInputs list, and non-empty script";
+assert lib.assertMsg (
+  requiredPartitions != [ ]
+) "mkEfiDiskImageVerifier: at least one required partition is needed";
+assert lib.assertMsg (
+  lib.length labels == lib.length (lib.unique labels)
+) "mkEfiDiskImageVerifier: required partition labels must be unique";
+assert lib.assertMsg (lib.all
+  (partition: safeLabel partition.label && guid partition.typeGuid && safeName partition.fsType)
+  requiredPartitions
+) "mkEfiDiskImageVerifier: every partition needs a safe label, type GUID, and filesystem name";
+assert lib.assertMsg (
+  lib.length espMatches == 1 && (builtins.head espMatches).fsType == "vfat"
+) "mkEfiDiskImageVerifier: espPartitionLabel must name exactly one required vfat partition";
 assert lib.assertMsg (lib.all safeEspPath allowedExtraEspFiles)
   "mkEfiDiskImageVerifier: allowedExtraEspFiles must contain safe relative file paths";
-assert lib.assertMsg ((bootArtifactManifest == null) == (rootPathProjection == null))
-  "mkEfiDiskImageVerifier: bootArtifactManifest and rootPathProjection must be supplied together";
+assert lib.assertMsg (
+  (bootArtifactManifest == null) == (rootPathProjection == null)
+) "mkEfiDiskImageVerifier: bootArtifactManifest and rootPathProjection must be supplied together";
 assert lib.assertMsg
-  (rootPathProjection == null || (
-    lib.length rootMatches == 1
+  (
+    rootPathProjection == null
+    || (
+      lib.length rootMatches == 1
       && safeAbsolutePath rootPathProjection.runtimePrefix
       && safeAbsolutePath rootPathProjection.imagePrefix
-      && lib.elem (builtins.head rootMatches).fsType [ "ext2" "ext3" "ext4" "btrfs" ]
-      && (btrfsSubvolume == null || (
-      (builtins.head rootMatches).fsType == "btrfs"
-        && builtins.match "^[A-Za-z0-9@][A-Za-z0-9@_-]*$" btrfsSubvolume != null
-    ))
-  )) "mkEfiDiskImageVerifier: rootPathProjection must name one required ext2/3/4 or btrfs partition and safe absolute prefixes";
+      && lib.elem (builtins.head rootMatches).fsType [
+        "ext2"
+        "ext3"
+        "ext4"
+        "btrfs"
+      ]
+      && (
+        btrfsSubvolume == null
+        || (
+          (builtins.head rootMatches).fsType == "btrfs"
+          && builtins.match "^[A-Za-z0-9@][A-Za-z0-9@_-]*$" btrfsSubvolume != null
+        )
+      )
+    )
+  )
+  "mkEfiDiskImageVerifier: rootPathProjection must name one required ext2/3/4 or btrfs partition and safe absolute prefixes";
 pkgs.writeShellApplication {
   name = "nixboot-verify-${name}-disk-image";
   runtimeInputs = [
@@ -86,8 +138,13 @@ pkgs.writeShellApplication {
     pkgs.jq
     pkgs.mtools
     pkgs.util-linux
-  ] ++ materializerInputs
-  ++ lib.optionals (rootPathProjection != null) [ pkgs.btrfs-progs pkgs.e2fsprogs ];
+  ]
+  ++ materializerInputs
+  ++ lib.optionals (rootPathProjection != null) [
+    pkgs.btrfs-progs
+    pkgs.e2fsprogs
+    pkgs.fakeroot
+  ];
   text = ''
     set -euo pipefail
 
@@ -105,19 +162,24 @@ pkgs.writeShellApplication {
       rm -rf "$work" || true
     }
     trap cleanup EXIT
-    ${if imageMaterializer == null then ''
-      raw="$source_image"
-    '' else ''
-      readonly target="$work/image.raw"
-      # The adapter receives read-only $source_image and $target. It owns only
-      # transport decoding; all disk semantics below remain nixboot's check.
-      ${materializerScript}
-      [ -f "$target" ] || {
-        echo "nixboot: image materializer '${materializerName}' did not produce $target" >&2
-        exit 1
-      }
-      raw="$target"
-    ''}
+    ${
+      if imageMaterializer == null then
+        ''
+          raw="$source_image"
+        ''
+      else
+        ''
+          readonly target="$work/image.raw"
+          # The adapter receives read-only $source_image and $target. It owns only
+          # transport decoding; all disk semantics below remain nixboot's check.
+          ${materializerScript}
+          [ -f "$target" ] || {
+            echo "nixboot: image materializer '${materializerName}' did not produce $target" >&2
+            exit 1
+          }
+          raw="$target"
+        ''
+    }
 
     table="$work/partition-table.json"
     if ! sfdisk --json --sector-size ${toString sectorSize} "$raw" > "$table"; then
@@ -293,8 +355,15 @@ pkgs.writeShellApplication {
           path_regex+='$'
           restore="$work/root-restore"
           mkdir -p "$restore"
-          btrfs restore -m -S "''${root_args[@]}" --path-regex "$path_regex" \
-            "$root_image" "$restore" >/dev/null 2>&1 || true
+          # Real images contain root-owned files. restore -m chowns before
+          # copying data, which fails under an unprivileged Nix builder.
+          # Emulate ownership while retaining the image's actual file mode.
+          if ! fakeroot btrfs restore -m -S "''${root_args[@]}" --path-regex "$path_regex" \
+            "$root_image" "$restore" >"$work/restore.log" 2>&1; then
+            cat "$work/restore.log" >&2
+            echo "nixboot: unable to restore the manifest init projection" >&2
+            exit 1
+          fi
           if [ ! -s "$restore$restore_init" ] || [ ! -x "$restore$restore_init" ]; then
             echo "nixboot: root image lacks an executable manifest init projection: $runtime_init -> $image_init" >&2
             exit 1

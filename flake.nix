@@ -3,10 +3,14 @@
   description = "nixboot - one declarative boot stance per host: firmware handoff through to switch-root";
 
   inputs = {
+    # Used by `checks` and `packages` only. The module itself takes `pkgs` from the consuming
+    # evaluation and never references this input, so a consumer that does not follow it pays
+    # no second nixpkgs.
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
   };
 
-  outputs = { self, nixpkgs }:
+  outputs =
+    { self, nixpkgs }:
     let
       systems = [ "x86_64-linux" ];
       forAllSystems = f: nixpkgs.lib.genAttrs systems f;
@@ -70,9 +74,9 @@
         };
       });
 
-      # EVAL-TIME tests only -- no VM, no lanzaboote input (every fixture
+      # Property tests plus sandboxed image and VM checks; no lanzaboote input (every fixture
       # below deliberately stays on loader.program = "systemd-boot" / "none"
-      # so this flake's own `nix flake check` never needs the external
+      # so the property fixtures never need the external
       # lanzaboote module at all; limine fixtures need no such fixture at all,
       # since limine ships inside nixpkgs -- see checks/default.nix's own
       # header). See checks/default.nix's own header, and checks/system-
@@ -81,7 +85,8 @@
       # nixarch's own checks/default.nix uses for its system-manager
       # modules, since no real system-manager flake input is worth pulling
       # in just to prove an option surface renders correctly).
-      checks = forAllSystems (system:
+      checks = forAllSystems (
+        system:
         (import ./checks {
           pkgs = pkgsFor system;
           inherit nixpkgs system;
@@ -95,6 +100,11 @@
           inherit (self.lib) mkSystemdBootArtifact mkEfiDiskImageVerifier mkEfiDiskImageCheck;
         })
         // {
+          image-disk = import ./checks/image-disk.nix {
+            pkgs = pkgsFor system;
+            inherit nixpkgs system;
+            nixbootModule = self.nixosModules.nixboot;
+          };
           # Cross-plane runtime helper: both NixOS and system-manager hosts can maintain the
           # same systemd-stub credential without baking a device identity into a rescue image.
           tpm-ssh-credential-maintainer = self.lib.mkTpmSshCredential {
@@ -106,7 +116,12 @@
           };
           two-phase-uki-signing = import ./checks/uki-signing.nix {
             pkgs = pkgsFor system;
-            inherit (self.lib) mkUki mkUkiSigningRequest mkUkiSigner mkSignedUkiVerifier;
+            inherit (self.lib)
+              mkUki
+              mkUkiSigningRequest
+              mkUkiSigner
+              mkSignedUkiVerifier
+              ;
           };
           pki-archive-tools = import ./checks/pki-archive-tools.nix {
             pkgs = pkgsFor system;
@@ -114,11 +129,16 @@
           };
           secure-boot-uki-vm = import ./checks/secure-boot-uki.nix {
             pkgs = pkgsFor system;
-            inherit (self.lib) mkUki mkUkiSigningRequest mkUkiSigner mkSignedUkiVerifier;
+            inherit (self.lib)
+              mkUki
+              mkUkiSigningRequest
+              mkUkiSigner
+              mkSignedUkiVerifier
+              ;
           };
         }
       );
 
-      formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.nixpkgs-fmt);
+      formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.nixfmt-rfc-style);
     };
 }

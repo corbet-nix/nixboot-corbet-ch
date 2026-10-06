@@ -2,13 +2,14 @@
 # Turn one already-built UKI into a reproducible signing request. The request
 # contains no key material and is therefore safe to build and publish through
 # ordinary Nix infrastructure.
-{ pkgs
-, name
-, deviceClass
-, role
-, version
-, unsignedUki
-, efiArch ? pkgs.stdenv.hostPlatform.efiArch
+{
+  pkgs,
+  name,
+  deviceClass,
+  role,
+  version,
+  unsignedUki,
+  efiArch ? pkgs.stdenv.hostPlatform.efiArch,
 }:
 let
   lib = pkgs.lib;
@@ -16,17 +17,28 @@ let
   oneLine = value: builtins.match "^[^\n\r]+$" value != null;
 in
 assert lib.assertMsg (safeToken name) "mkUkiSigningRequest: name must be a safe token";
-assert lib.assertMsg (lib.elem deviceClass [ "nixarch" "nixnas" "nixvps" ])
-  "mkUkiSigningRequest: deviceClass must be nixarch, nixnas, or nixvps";
-assert lib.assertMsg (lib.elem role [ "primary" "nixrescue" ])
-  "mkUkiSigningRequest: role must be primary or nixrescue";
+assert lib.assertMsg (lib.elem deviceClass [
+  "nixarch"
+  "nixnas"
+  "nixvps"
+]) "mkUkiSigningRequest: deviceClass must be nixarch, nixnas, or nixvps";
+assert lib.assertMsg (lib.elem role [
+  "primary"
+  "nixrescue"
+]) "mkUkiSigningRequest: role must be primary or nixrescue";
 assert lib.assertMsg (oneLine version) "mkUkiSigningRequest: version must be one non-empty line";
-assert lib.assertMsg (efiArch != null && safeToken efiArch)
-  "mkUkiSigningRequest: the target platform must expose a safe UEFI architecture name";
+assert lib.assertMsg (
+  efiArch != null && safeToken efiArch
+) "mkUkiSigningRequest: the target platform must expose a safe UEFI architecture name";
 pkgs.runCommand "${name}-${role}-uki-signing-request"
-{
-  nativeBuildInputs = [ pkgs.binutils pkgs.coreutils pkgs.jq pkgs.systemdUkify ];
-}
+  {
+    nativeBuildInputs = [
+      pkgs.binutils
+      pkgs.coreutils
+      pkgs.jq
+      pkgs.systemdUkify
+    ];
+  }
   ''
     set -euo pipefail
 

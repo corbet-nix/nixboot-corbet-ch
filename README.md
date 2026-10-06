@@ -262,8 +262,9 @@ the protected hashes again. It never deletes a directory recursively.
 
 ```nix
 {
-  inputs.nixboot.url = "github:corbet-nix/nixboot-corbet-ch";
-  inputs.nixcpu.url = "github:corbet-nix/nixcpu-corbet-ch";
+  # Canonical Forgejo sources; third-party lanzaboote stays on github with follows.
+  inputs.nixboot.url = "git+https://git.corbet.ch/corbet-nix/nixboot-corbet-ch.git?allRefs=1";
+  inputs.nixcpu.url = "git+https://git.corbet.ch/corbet-nix/nixcpu-corbet-ch.git?allRefs=1";
 
   # a system-manager flake's own host config:
   imports = [
@@ -344,7 +345,8 @@ than add another mirrored boot or rollout surface.
 
 ```nix
 {
-  inputs.nixboot.url = "github:corbet-nix/nixboot-corbet-ch";
+  # Canonical Forgejo source; third-party lanzaboote stays on github with follows.
+  inputs.nixboot.url = "git+https://git.corbet.ch/corbet-nix/nixboot-corbet-ch.git?allRefs=1";
   # A host that ever sets loader.program = "lanzaboote" also needs
   # lanzaboote's own module composed in — see "What nixboot is" above.
   inputs.lanzaboote.url = "github:nix-community/lanzaboote";

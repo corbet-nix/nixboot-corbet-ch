@@ -7,7 +7,13 @@ let
   signer = import ./mk-uki-signer.nix { inherit pkgs; };
   encrypt = pkgs.writeShellApplication {
     name = "nixboot-encrypt-pki";
-    runtimeInputs = [ pkgs.age pkgs.coreutils pkgs.findutils pkgs.gnutar pkgs.util-linux ];
+    runtimeInputs = [
+      pkgs.age
+      pkgs.coreutils
+      pkgs.findutils
+      pkgs.gnutar
+      pkgs.util-linux
+    ];
     text = ''
       set -euo pipefail
       umask 077
@@ -59,7 +65,13 @@ let
 
   withPki = pkgs.writeShellApplication {
     name = "nixboot-with-pki";
-    runtimeInputs = [ pkgs.age pkgs.coreutils pkgs.findutils pkgs.gnutar pkgs.util-linux ];
+    runtimeInputs = [
+      pkgs.age
+      pkgs.coreutils
+      pkgs.findutils
+      pkgs.gnutar
+      pkgs.util-linux
+    ];
     text = ''
       set -euo pipefail
       umask 077
@@ -114,7 +126,11 @@ let
 
   signWithPki = pkgs.writeShellApplication {
     name = "nixboot-sign-uki-with-pki";
-    runtimeInputs = [ pkgs.bash withPki signer ];
+    runtimeInputs = [
+      pkgs.bash
+      withPki
+      signer
+    ];
     text = ''
       set -euo pipefail
 
@@ -140,5 +156,9 @@ let
 in
 pkgs.symlinkJoin {
   name = "nixboot-pki-archive-tools";
-  paths = [ encrypt withPki signWithPki ];
+  paths = [
+    encrypt
+    withPki
+    signWithPki
+  ];
 }

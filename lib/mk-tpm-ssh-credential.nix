@@ -2,12 +2,13 @@
 # Build a host-side maintainer for the systemd-stub global credential consumed by initrd and
 # nixrescue sshd. It contains no host identity at build time: the successful, passphrase-unlocked
 # host generates an Ed25519 key and seals it to its own TPM/PCR state at runtime.
-{ pkgs
-, name ? "host"
-, espMountPoint ? "/boot"
-, credentialName ? "nixboot-initrd-hostkey"
-, pcrs ? [ 7 ]
-, tpm2Device ? "auto"
+{
+  pkgs,
+  name ? "host",
+  espMountPoint ? "/boot",
+  credentialName ? "nixboot-initrd-hostkey",
+  pcrs ? [ 7 ],
+  tpm2Device ? "auto",
 }:
 
 assert builtins.match "[A-Za-z0-9._-]+" name != null;
@@ -20,7 +21,12 @@ let
 in
 pkgs.writeShellApplication {
   name = "nixboot-seal-${name}-ssh-credential";
-  runtimeInputs = [ pkgs.coreutils pkgs.diffutils pkgs.openssh pkgs.systemd ];
+  runtimeInputs = [
+    pkgs.coreutils
+    pkgs.diffutils
+    pkgs.openssh
+    pkgs.systemd
+  ];
   text = ''
     set -euo pipefail
     umask 077

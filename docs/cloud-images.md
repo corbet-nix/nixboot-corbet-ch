@@ -54,8 +54,7 @@ UKI format; absence of a signature claim must never be mistaken for one.
 }
 ```
 
-The disk-layout owner consumes the checked tree; nixboot does not create or
-size the partition:
+The disk-layout owner can consume the checked tree directly:
 
 ```nix
 {
@@ -67,6 +66,26 @@ size the partition:
 That split is deliberate. A provider adapter may need 512-byte or 4096-byte
 sectors, a fixed or growing disk, and any root filesystem. Those are facts
 about the provider/storage contract, not new bootloader variants.
+
+For a complete GPT disk with a FAT ESP and btrfs root, enable
+`nixboot.imageArtifact.disk.enable`. This optional assembly adapter consumes
+the same checked tree and exposes `system.build.image`. Its options are
+`imageName`, `format`, `compressionAlgorithm`, `sectorSize`, `imageSize`,
+`espSize`, and `rootSize`. Defaults are raw output, 512-byte sectors, a 512 MiB
+ESP and a 2 GiB minimum root; a null image size uses repart's automatic size.
+Consumers still declare their filesystem mounts and first-boot growth policy.
+
+The root contains `@root`, `@nix`, and `@log`, with `@root` as the default
+subvolume. Mount these at `/`, `/nix`, and `/var/log`. The store is copied to
+`/@nix/store`, while the matching Nix database and generation-1 system profile
+are seeded at build time. The retained `nixvps-store-registration` unit checks
+registration at boot; it never repairs a broken bake. Uploading, provider
+image registration and reimaging remain the consumer's delivery concern.
+
+The `image-disk` check builds a complete disk from an evaluated NixOS system
+and verifies its partition types, ESP bytes and projected init path. This is
+artifact evidence; consumers must also boot their exact image and test their
+recovery contract before replacing their existing builder.
 
 ## Complete-disk acceptance
 

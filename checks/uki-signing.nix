@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-{ pkgs
-, mkUki
-, mkUkiSigningRequest
-, mkUkiSigner
-, mkSignedUkiVerifier
+{
+  pkgs,
+  mkUki,
+  mkUkiSigningRequest,
+  mkUkiSigner,
+  mkSignedUkiVerifier,
 }:
 let
   fakeToplevel = pkgs.runCommand "nixboot-uki-signing-toplevel" { } ''
@@ -29,22 +30,27 @@ let
   };
   signer = mkUkiSigner { inherit pkgs; };
   verifier = mkSignedUkiVerifier { inherit pkgs; };
-  pki = pkgs.runCommand "nixboot-synthetic-secure-boot-pki"
-    { nativeBuildInputs = [ pkgs.openssl ]; }
-    ''
-      mkdir -p "$out/expected" "$out/wrong"
-      openssl req -new -x509 -newkey rsa:2048 -nodes -days 1 \
-        -subj /CN=nixboot-synthetic-expected/ \
-        -keyout "$out/expected/db.key" -out "$out/expected/db.pem" >/dev/null 2>&1
-      openssl req -new -x509 -newkey rsa:2048 -nodes -days 1 \
-        -subj /CN=nixboot-synthetic-wrong/ \
-        -keyout "$out/wrong/db.key" -out "$out/wrong/db.pem" >/dev/null 2>&1
-    '';
+  pki =
+    pkgs.runCommand "nixboot-synthetic-secure-boot-pki" { nativeBuildInputs = [ pkgs.openssl ]; }
+      ''
+        mkdir -p "$out/expected" "$out/wrong"
+        openssl req -new -x509 -newkey rsa:2048 -nodes -days 1 \
+          -subj /CN=nixboot-synthetic-expected/ \
+          -keyout "$out/expected/db.key" -out "$out/expected/db.pem" >/dev/null 2>&1
+        openssl req -new -x509 -newkey rsa:2048 -nodes -days 1 \
+          -subj /CN=nixboot-synthetic-wrong/ \
+          -keyout "$out/wrong/db.key" -out "$out/wrong/db.pem" >/dev/null 2>&1
+      '';
 in
 pkgs.runCommand "nixboot-two-phase-uki-signing"
-{
-  nativeBuildInputs = [ signer verifier pkgs.coreutils pkgs.jq ];
-}
+  {
+    nativeBuildInputs = [
+      signer
+      verifier
+      pkgs.coreutils
+      pkgs.jq
+    ];
+  }
   ''
     set -euo pipefail
 

@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-{ pkgs
-, mkUki
-, mkUkiSigningRequest
-, mkUkiSigner
-, mkSignedUkiVerifier
+{
+  pkgs,
+  mkUki,
+  mkUkiSigningRequest,
+  mkUkiSigner,
+  mkSignedUkiVerifier,
 }:
 let
   signer = mkUkiSigner { inherit pkgs; };
@@ -16,11 +17,16 @@ pkgs.testers.nixosTest {
   nodes.machine = {
     virtualisation.useBootLoader = true;
     virtualisation.useEFIBoot = true;
-    virtualisation.useSecureBoot = true;
+    # OVMF now always supports Secure Boot (nixpkgs 2026-10-06); the removed
+    # `virtualisation.useSecureBoot` option is the default, not an opt-in.
     boot.loader.systemd-boot.enable = true;
     boot.loader.systemd-boot.editor = false;
     boot.loader.efi.canTouchEfiVariables = true;
-    environment.systemPackages = [ pkgs.sbctl signer verifier ];
+    environment.systemPackages = [
+      pkgs.sbctl
+      signer
+      verifier
+    ];
   };
 
   testScript =

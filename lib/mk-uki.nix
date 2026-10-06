@@ -6,17 +6,18 @@
 # that its normal Arch kernel is a NixOS generation. The resulting EFI file
 # is a Nix derivation, so a build host produces it and the receiving machine
 # only installs already-built bytes onto its ESP.
-{ pkgs
-, name
-, toplevel
-, osRelease ? "${toplevel}/etc/os-release"
-, kernelParamFiles ? [ ]
+{
+  pkgs,
+  name,
+  toplevel,
+  osRelease ? "${toplevel}/etc/os-release",
+  kernelParamFiles ? [ ],
 }:
 
 pkgs.runCommand "${name}.efi"
-{
-  nativeBuildInputs = [ pkgs.systemdUkify ];
-}
+  {
+    nativeBuildInputs = [ pkgs.systemdUkify ];
+  }
   ''
     set -euo pipefail
 

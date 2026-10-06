@@ -9,20 +9,31 @@
 # unreferenced Lanzaboote files before the install, and leaves a declared write
 # reserve. It deliberately owns no non-nixos-* EFI/Linux files; durable rescue
 # UKIs remain extraEntries' separate ownership domain.
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   cfg = config.nixboot;
   capacity = cfg.generations.capacity;
   extraEntries = config.nixboot.extraEntries or { };
 
-  entryBudgetMiB = lib.foldl'
-    (total: entry:
-      total + (if entry.espCapacityMiB == null then 0 else entry.history.keep * entry.espCapacityMiB))
-    0
-    (lib.attrValues extraEntries);
+  entryBudgetMiB = lib.foldl' (
+    total: entry:
+    total + (if entry.espCapacityMiB == null then 0 else entry.history.keep * entry.espCapacityMiB)
+  ) 0 (lib.attrValues extraEntries);
 
-  everyExtraEntryBudgeted = lib.all (entry: entry.espCapacityMiB != null) (lib.attrValues extraEntries);
-  requiredMiB = capacity.fixedMiB + capacity.reserveMiB + capacity.generationMiB * cfg.generations.keep + capacity.extraReservedMiB + entryBudgetMiB;
+  everyExtraEntryBudgeted = lib.all (entry: entry.espCapacityMiB != null) (
+    lib.attrValues extraEntries
+  );
+  requiredMiB =
+    capacity.fixedMiB
+    + capacity.reserveMiB
+    + capacity.generationMiB * cfg.generations.keep
+    + capacity.extraReservedMiB
+    + entryBudgetMiB;
 
   # TEST SEAM, and nothing else. Every command below is invoked by absolute
   # store path deliberately, so no caller's PATH can redirect the tools whose
@@ -35,11 +46,13 @@ let
   # rebuild this same text against stand-ins, a scratch ESP and a scratch
   # profile directory; production passes none of them and gets the defaults.
   mkRetainedLzbt =
-    { systemdPackage ? pkgs.systemd
-    , utilLinuxPackage ? pkgs.util-linux
-    , bootedSystemLink ? "/run/booted-system"
-    , profilesDirectory ? "/nix/var/nix/profiles"
-    }: pkgs.writeShellApplication {
+    {
+      systemdPackage ? pkgs.systemd,
+      utilLinuxPackage ? pkgs.util-linux,
+      bootedSystemLink ? "/run/booted-system",
+      profilesDirectory ? "/nix/var/nix/profiles",
+    }:
+    pkgs.writeShellApplication {
       name = "lzbt";
       runtimeInputs = [
         capacity.lanzabootePackage
@@ -343,7 +356,8 @@ let
   # that ever supplies the seam arguments above, exactly as
   # lib/register-boot-entry.nix exposes its own.
   retainedLzbt =
-    if capacity.lanzabootePackage == null then null
+    if capacity.lanzabootePackage == null then
+      null
     else
       (mkRetainedLzbt { }).overrideAttrs (old: {
         passthru = (old.passthru or { }) // {
@@ -373,7 +387,9 @@ in
         }
         {
           assertion = cfg.esp.capacityMiB == null || requiredMiB <= cfg.esp.capacityMiB;
-          message = "nixboot.generations.capacity budget is ${toString requiredMiB} MiB (fixed ${toString capacity.fixedMiB} + reserve ${toString capacity.reserveMiB} + ${toString cfg.generations.keep} normal generation(s) x ${toString capacity.generationMiB} + externally-maintained protected UKIs ${toString capacity.extraReservedMiB} + extraEntries UKIs ${toString entryBudgetMiB}), but esp.capacityMiB is only ${toString (if cfg.esp.capacityMiB == null then 0 else cfg.esp.capacityMiB)} MiB. Reduce retained entries or increase the ESP; do not ship an impossible boot budget.";
+          message = "nixboot.generations.capacity budget is ${toString requiredMiB} MiB (fixed ${toString capacity.fixedMiB} + reserve ${toString capacity.reserveMiB} + ${toString cfg.generations.keep} normal generation(s) x ${toString capacity.generationMiB} + externally-maintained protected UKIs ${toString capacity.extraReservedMiB} + extraEntries UKIs ${toString entryBudgetMiB}), but esp.capacityMiB is only ${
+            toString (if cfg.esp.capacityMiB == null then 0 else cfg.esp.capacityMiB)
+          } MiB. Reduce retained entries or increase the ESP; do not ship an impossible boot budget.";
         }
         {
           assertion = cfg.generations.keep >= 2;

@@ -83,7 +83,8 @@ let
   # SOLELY so checks/default.nix's idempotency proof can rebuild the exact
   # same script text with fake tool packages placed FIRST in the resulting
   # PATH instead -- nothing about production behavior depends on this.
-  mkRegisterBootEntry = frontRuntimeInputs:
+  mkRegisterBootEntry =
+    frontRuntimeInputs:
     pkgs.writeShellApplication {
       name = "nixboot-register-boot-entry";
       # gnused is NOT optional and NOT covered by coreutils: the stale-entry sweep above pipes
@@ -91,7 +92,13 @@ let
       # deleting firmware entries, and the idempotency check cannot catch it -- a Nix build
       # sandbox's stdenv already has sed on PATH, so the test passes while a systemd unit with a
       # minimal PATH (which is what actually runs this in production) would not.
-      runtimeInputs = frontRuntimeInputs ++ [ pkgs.efibootmgr pkgs.util-linux pkgs.gnugrep pkgs.gnused pkgs.coreutils ];
+      runtimeInputs = frontRuntimeInputs ++ [
+        pkgs.efibootmgr
+        pkgs.util-linux
+        pkgs.gnugrep
+        pkgs.gnused
+        pkgs.coreutils
+      ];
       text = registerBootEntryText;
     };
 

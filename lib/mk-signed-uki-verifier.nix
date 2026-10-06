@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Verify the complete two-phase signing result against its immutable request
 # and the db certificate expected by the destination firmware policy.
-{ pkgs, name ? "nixboot-verify-signed-uki" }:
+{
+  pkgs,
+  name ? "nixboot-verify-signed-uki",
+}:
 assert builtins.match "^[A-Za-z0-9][A-Za-z0-9._-]*$" name != null;
 pkgs.writeShellApplication {
   inherit name;

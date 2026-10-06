@@ -20,7 +20,6 @@ in
   };
 
   config.nixboot.firmware.packageNames = lib.unique (
-    lib.optional cfg.fwupd.enable "fwupd"
-    ++ lib.optional cfg.dmidecode.enable "dmidecode"
+    lib.optional cfg.fwupd.enable "fwupd" ++ lib.optional cfg.dmidecode.enable "dmidecode"
   );
 }
