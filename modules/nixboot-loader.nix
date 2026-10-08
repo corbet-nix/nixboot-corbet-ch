@@ -172,6 +172,89 @@ in
           prevent, not a merely inert setting.
         '';
       };
+
+      biosDevice = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        example = "/dev/sda";
+        description = ''
+          Which whole disk gets limine's BIOS stage 1 (the MBR boot code), so
+          one disk boots under BOTH BIOS and UEFI (a hybrid disk)? null =
+          UEFI only, nixpkgs' own limine defaults apply. When set, this
+          writes `boot.loader.limine.biosSupport = true`,
+          `boot.loader.limine.biosDevice` and keeps
+          `boot.loader.limine.efiSupport = true`, so the same
+          `switch-to-configuration` installs the BIOS stage and the EFI
+          binaries onto the same ESP.
+
+          limine-only (asserted below): GRUB is never supported, and no other
+          loader nixboot drives has a BIOS stage. Pair it with
+          `efiVariables = "removable"`: a box that boots through BIOS has no
+          efivarfs, so "write" would make the NVRAM update fail there.
+          `limine-install` does not abort on a failed stage 1 deployment, so
+          read its output (or the MBR) once after the first install.
+        '';
+      };
+
+      biosPartitionIndex = lib.mkOption {
+        type = lib.types.nullOr lib.types.ints.positive;
+        default = null;
+        example = 1;
+        description = ''
+          The 1-based GPT index of the BIOS boot partition (type EF02) on
+          `biosDevice` that holds limine's stage 2. Required in practice on a
+          GPT disk, where there is no gap after the MBR to embed it in; null
+          is only right on an MBR-partitioned disk. Writes
+          `boot.loader.limine.partitionIndex`. Only valid together with
+          `biosDevice` (asserted below). nixboot never creates the partition;
+          the storage owner does (same split as the ESP, see `esp.*`).
+        '';
+      };
+
+      fileChecksums = lib.mkOption {
+        type = lib.types.nullOr (
+          lib.types.enum [
+            "off"
+            "warn"
+            "enforce"
+          ]
+        );
+        default = null;
+        example = "enforce";
+        description = ''
+          Does limine check the BLAKE2b checksum of every file it loads (the
+          kernel, the initrd, the initrd secrets, wallpapers) before booting
+          it? null = don't manage, nixpkgs' own limine defaults apply
+          (checksums are recorded, a mismatch only warns). Otherwise:
+
+            "off": no checksum is recorded in `limine.conf` and none is
+              checked.
+            "warn": the installer appends `#<blake2b>` to every file path in
+              `limine.conf` and limine verifies it at boot, but a mismatch
+              only shows a warning and the boot continues.
+            "enforce": same, and a mismatch is a fatal error at boot
+              (`hash_mismatch_panic: yes`), so a corrupted or half-written
+              kernel or initrd is never executed. nixpkgs defaults
+              `boot.loader.limine.enrollConfig` to the value of
+              `panicOnChecksumMismatch`, so this also enrolls a BLAKE2b hash
+              of the whole `limine.conf` into the UEFI loader binary at each
+              install (the BIOS stage has no such step); a UEFI boot then
+              refuses a config that was edited behind the installer's back.
+
+          Writes `boot.loader.limine.validateChecksums` and
+          `boot.loader.limine.panicOnChecksumMismatch`. Pinning the value
+          here also keeps the posture from drifting with a future nixpkgs
+          default. limine-only (asserted below): no other loader nixboot
+          drives has this mechanism. This detects accidental corruption of
+          the files on the ESP; it is NOT a trust boundary, because without
+          a signed loader (limine's Secure Boot model, which nixboot refuses
+          to drive) anyone with write access to the ESP can replace the
+          loader, the config and the hashes together.
+          "enforce" trades availability for that integrity: a host whose
+          ESP is damaged stays down until someone with console or rescue
+          access repairs it, so pair it with a way to reach the console.
+        '';
+      };
     };
     ## ── Console (the `console=` kernel command line -- NOT the UEFI boot
     ## menu's loader.consoleMode above; that picks the menu's resolution,
@@ -298,6 +381,21 @@ in
               limine.enable = lib.mkOverride 500 true;
               limine.enableEditor = lib.mkOverride 500 cfg.loader.editor;
               limine.maxGenerations = lib.mkOverride 500 cfg.generations.keep;
+            })
+            # Hybrid BIOS + UEFI from one disk: the BIOS stage is opt-in via loader.biosDevice, and
+            # efiSupport is pinned on so the UEFI half cannot be lost when biosSupport turns on
+            # (nixpkgs defaults biosSupport to `!efiSupport`, so the two normally exclude each other).
+            (lib.mkIf (isLimine && cfg.loader.biosDevice != null) {
+              limine.efiSupport = lib.mkOverride 500 true;
+              limine.biosSupport = lib.mkOverride 500 true;
+              limine.biosDevice = lib.mkOverride 500 cfg.loader.biosDevice;
+              limine.partitionIndex = lib.mkOverride 500 cfg.loader.biosPartitionIndex;
+            })
+            # File checksum verification: null leaves nixpkgs' own defaults alone (validate on,
+            # panic off); a value pins both booleans so neither can drift with a future default.
+            (lib.mkIf (isLimine && cfg.loader.fileChecksums != null) {
+              limine.validateChecksums = lib.mkOverride 500 (cfg.loader.fileChecksums != "off");
+              limine.panicOnChecksumMismatch = lib.mkOverride 500 (cfg.loader.fileChecksums == "enforce");
             })
           ];
 

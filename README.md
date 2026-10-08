@@ -27,6 +27,20 @@ don't carry over (`secureBoot.*`, `bootCounting.tries`, `loader.graceful`,
 [`modules/nixboot.nix`](modules/nixboot.nix)'s `loader.program` option doc,
 and [CONTRACT.md](CONTRACT.md)'s B18/B19, for the full reasoning.
 
+`limine` is also how one disk boots under both BIOS and UEFI without GRUB:
+set `loader.biosDevice = "/dev/sda"` and `loader.biosPartitionIndex = 1`
+(the GPT BIOS boot partition, which the storage owner creates) next to
+`loader.efiVariables = "removable"`. nixboot then installs limine's BIOS
+stage and the removable EFI binary from the same `switch-to-configuration`.
+Both options are limine-only and asserted otherwise.
+
+`loader.fileChecksums` (`"off"`, `"warn"` or `"enforce"`) pins limine's file
+checksum verification: with `"enforce"` the installer records a BLAKE2b hash for
+every kernel, initrd and wallpaper in `limine.conf` and a mismatch at boot is
+fatal instead of a warning. It guards against a corrupted or half-written ESP,
+not against an attacker who can write it. Also limine-only and asserted
+otherwise; left `null`, nixpkgs' defaults apply.
+
 It exists because a boot setting that is requested and silently refused is
 worse than almost any other kind of misconfiguration: on real hardware the
 only evidence often appears at the *next* boot, by which point the box may

@@ -92,6 +92,14 @@ let
     ./check-limine-with-secureBoot-eval-fails.nix
     ./check-systemd-boot-with-consoleMode-eval-succeeds.nix
     ./check-limine-clean-eval-succeeds.nix
+    ./check-limine-bios-device-renders-hybrid-into-limine-namespace.nix
+    ./check-limine-bios-support-stays-off-without-bios-device.nix
+    ./check-bios-device-without-limine-eval-fails.nix
+    ./check-bios-partition-index-without-bios-device-eval-fails.nix
+    ./check-limine-fileChecksums-enforce-pins-both-limine-booleans.nix
+    ./check-limine-fileChecksums-warn-and-off-map-to-the-two-booleans.nix
+    ./check-limine-fileChecksums-unset-leaves-nixpkgs-defaults.nix
+    ./check-fileChecksums-without-limine-eval-fails.nix
     ./check-secureboot-pkiBundle-reaches-lanzaboote-stable.nix
     ./check-secureboot-keySource-stable-leaves-autoGenerateKeys-off.nix
     ./check-secureboot-keySource-stable-does-not-touch-generate-sb-keys.nix

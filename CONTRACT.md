@@ -320,6 +320,34 @@ signing — reusing either subsystem would silently promise a guarantee
 limine cannot deliver (`modules/nixboot.nix`, the `boot.loader` merge block
 and the assertions block).
 
+limine is also the only loader with a BIOS stage, so the hybrid-disk knobs
+live here and nowhere else: `loader.biosDevice` (whole disk for the MBR boot
+code) and `loader.biosPartitionIndex` (1-based GPT index of the BIOS boot
+partition holding stage 2) render into `boot.loader.limine.biosSupport` /
+`biosDevice` / `partitionIndex` and pin `efiSupport` on, so one disk boots
+under both BIOS and UEFI from the same ESP. Both are **asserted off** under
+any other `loader.program`, and `biosPartitionIndex` is refused without
+`biosDevice`. GRUB stays unsupported: Limine replaces the BIOS role GRUB
+would otherwise be hand-written for. Pair the hybrid with
+`efiVariables = "removable"` (a BIOS-booted box has no efivarfs).
+
+`loader.fileChecksums` (`null` | `"off"` | `"warn"` | `"enforce"`) is the one
+other limine-only knob. It renders into `boot.loader.limine.validateChecksums`
+(the installer appends a BLAKE2b `#hash` to every file path in `limine.conf`)
+and `panicOnChecksumMismatch` (`hash_mismatch_panic`): `"warn"` verifies but
+boots on a mismatch, `"enforce"` makes a mismatch fatal, `"off"` records and
+checks nothing, and `null` writes neither so nixpkgs' own defaults apply. Both
+booleans are written with `mkOverride 500` and **asserted off** (`null`) under
+any other `loader.program`. nixpkgs defaults `enrollConfig` to
+`panicOnChecksumMismatch`, so `"enforce"` additionally enrolls the hash of the
+whole `limine.conf` into the UEFI loader binary at each install (the BIOS stage
+has no such step); nixboot does not write `enrollConfig` itself, and an eval
+check pins the nixpkgs behavior it relies on. This is corruption detection, not
+a trust boundary: without a signed loader (limine's Secure Boot model, which
+nixboot refuses to drive) whoever can write the ESP can replace the loader, the
+config and the hashes together. `"enforce"` also means a damaged ESP keeps the
+host down until someone repairs it from a console or rescue system.
+
 **B19 — limine's fixed config search order is a shadow trap `nixboot-verify`
 checks for on the NixOS backend.**
 `<esp.mountPoint>/limine/limine.conf` beats `<esp.mountPoint>/limine.conf`

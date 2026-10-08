@@ -138,6 +138,7 @@ let
   };
   inherit (facts)
     isSystemdBootFamily
+    isLimine
     sealActive
     ru
     sbctlConfWritten
@@ -252,6 +253,26 @@ in
                 isSystemdBootFamily
                 || (cfg.loader.consoleMode == null && !cfg.loader.graceful && !cfg.loader.selfHeal);
               message = "nixboot.loader.consoleMode / .graceful / .selfHeal are systemd-boot/lanzaboote-only (they write boot.loader.systemd-boot.* or hardcode bootctl) but loader.program = \"${cfg.loader.program}\". Drop whichever of consoleMode/graceful/selfHeal is set, or switch loader.program to \"systemd-boot\" or \"lanzaboote\".";
+            }
+            {
+              # limine is the only loader nixboot drives that has a BIOS stage; for any other
+              # program the value would be written nowhere -- a setting requested, quietly not applied.
+              assertion =
+                isLimine || (cfg.loader.biosDevice == null && cfg.loader.biosPartitionIndex == null);
+              message = "nixboot.loader.biosDevice / .biosPartitionIndex are limine-only (they write boot.loader.limine.biosSupport/biosDevice/partitionIndex) but loader.program = \"${cfg.loader.program}\". Drop them, or switch loader.program to \"limine\". GRUB, the other BIOS loader, is never supported.";
+            }
+            {
+              # Checksum verification is limine's own mechanism (BLAKE2b suffixes in limine.conf plus
+              # hash_mismatch_panic); systemd-boot and lanzaboote have nothing it could be wired into,
+              # so a value there would be a setting requested and quietly not applied.
+              assertion = isLimine || cfg.loader.fileChecksums == null;
+              message = "nixboot.loader.fileChecksums is limine-only (it writes boot.loader.limine.validateChecksums/panicOnChecksumMismatch) but loader.program = \"${cfg.loader.program}\". Drop it, or switch loader.program to \"limine\".";
+            }
+            {
+              # A partition index names a partition ON a device; without biosDevice the index would
+              # be written into limine's config but limine would never run bios-install.
+              assertion = cfg.loader.biosPartitionIndex == null || cfg.loader.biosDevice != null;
+              message = "nixboot.loader.biosPartitionIndex is set but loader.biosDevice is null -- the index only applies to the disk limine's BIOS stage is installed on. Set loader.biosDevice (e.g. \"/dev/sda\") or drop biosPartitionIndex.";
             }
             {
               # The delivery vehicle is the LANZABOOTE stub: it scans

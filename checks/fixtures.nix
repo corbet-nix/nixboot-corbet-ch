@@ -197,6 +197,29 @@ let
     boot.loader.systemd-boot.editor = lib.mkDefault false;
   };
 
+  # ── Fixture 10: limine hybrid BIOS + UEFI. The host-level `mkDefault false` races nixboot's
+  # `mkOverride 500` writes: nixpkgs' own biosSupport default is `!efiSupport`, and a profile may
+  # set either to a default, so only a correct override priority keeps the hybrid intact.
+  cfg-limine-hybrid = evalFor {
+    nixboot.loader.program = "limine";
+    nixboot.loader.efiVariables = "removable";
+    nixboot.loader.biosDevice = "/dev/sda";
+    nixboot.loader.biosPartitionIndex = 1;
+    boot.loader.limine.biosSupport = lib.mkDefault false;
+    boot.loader.limine.efiSupport = lib.mkDefault false;
+  };
+
+  # ── Fixture 11: limine with enforced file checksums. The host-level `mkDefault` values race
+  # nixboot's `mkOverride 500` writes (a profile may well pin either boolean the other way), so
+  # this only stays green while nixboot's writes really win.
+  cfg-limine-checksums-enforce = evalFor {
+    nixboot.loader.program = "limine";
+    nixboot.loader.efiVariables = "removable";
+    nixboot.loader.fileChecksums = "enforce";
+    boot.loader.limine.validateChecksums = lib.mkDefault false;
+    boot.loader.limine.panicOnChecksumMismatch = lib.mkDefault false;
+  };
+
   # ── Offline image artifact: the module derives its payload from this exact
   # evaluated NixOS system and turns on the bootctl reconciliation that an ESP
   # assembled outside a running system necessarily needs. ──────────────────
@@ -324,6 +347,8 @@ in
     cfg-limine
     cfg-limine-write
     cfg-limine-editor-isolation
+    cfg-limine-hybrid
+    cfg-limine-checksums-enforce
     cfg-image-artifact
     cfg-image-artifact-write
     cfg-sb-stable
