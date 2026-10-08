@@ -94,15 +94,18 @@ managers fighting over it:
   boundary and are migration debt, not an invitation to add more rollout
   policy here.
 
-The one thing nixboot *writes to* without *owning* is `boot.lanzaboote.*` —
-options defined by the separate [lanzaboote](https://github.com/nix-community/lanzaboote)
-flake's own NixOS module. nixboot never imports that module itself (kept
-self-contained on purpose); whoever composes a host's module list must
-import lanzaboote's module too, on every host nixboot is imported on, not
-just the hosts that use it — see the "ONE EXTERNAL DEPENDENCY" note in
-[`modules/nixboot.nix`](modules/nixboot.nix#L88-L101). `loader.program =
-"limine"` needs no such composition step: `boot.loader.limine` ships inside
-nixpkgs itself.
+lanzaboote is an **optional backend**. Its options (`boot.lanzaboote.*`) are
+defined by the separate [lanzaboote](https://github.com/nix-community/lanzaboote)
+flake's own NixOS module, which nixboot never imports and has no flake input
+for. A host composes that module only when it sets `loader.program =
+"lanzaboote"`; `systemd-boot`, `limine` and `none` hosts need neither the
+module nor the lanzaboote flake in their lock. nixboot defines
+`boot.lanzaboote.*` values only when the consuming evaluation declares those
+options, and `loader.program = "lanzaboote"` without the module fails with an
+assertion that says what to add — see the "OPTIONAL BACKEND" note in
+[`modules/nixboot.nix`](modules/nixboot.nix) and contract item B12.
+`loader.program = "limine"` needs no composition step either:
+`boot.loader.limine` ships inside nixpkgs itself.
 
 The full option-by-option contract, including every assertion and warning
 this module ships, lives in [CONTRACT.md](CONTRACT.md).
@@ -361,9 +364,11 @@ than add another mirrored boot or rollout surface.
 {
   # Canonical Forgejo source; third-party lanzaboote stays on github with follows.
   inputs.nixboot.url = "git+https://git.corbet.ch/corbet-nix/nixboot-corbet-ch.git?allRefs=1";
-  # A host that ever sets loader.program = "lanzaboote" also needs
-  # lanzaboote's own module composed in — see "What nixboot is" above.
+  # Only a host that sets loader.program = "lanzaboote" needs the lanzaboote
+  # input and its module composed in (nixboot asserts it) — hosts on
+  # systemd-boot, limine or none omit both. See "What nixboot is" above.
   inputs.lanzaboote.url = "github:nix-community/lanzaboote";
+  inputs.lanzaboote.inputs.nixpkgs.follows = "nixpkgs";
 
   outputs = { self, nixpkgs, nixboot, lanzaboote, ... }: {
     nixosConfigurations.myhost = nixpkgs.lib.nixosSystem {
@@ -377,7 +382,9 @@ than add another mirrored boot or rollout surface.
           # composition that imports this public mechanism.
           nixboot = {
             enable = true;
-            loader.program = "systemd-boot";
+            # "lanzaboote" is why this host composes the lanzaboote module above;
+            # a "systemd-boot", "limine" or "none" host leaves both lines out.
+            loader.program = "lanzaboote";
             loader.efiVariables = "write"; # this host owns real NVRAM
             loader.timeout = 10;
 
@@ -401,8 +408,8 @@ than add another mirrored boot or rollout surface.
 }
 ```
 
-A host that instead needs Secure Boot turns on `loader.program =
-"lanzaboote"`, `secureBoot.enable = true`, and points `secureBoot.pkiBundle`
+A host that also needs Secure Boot turns on
+`secureBoot.enable = true` (which requires `loader.program = "lanzaboote"`) and points `secureBoot.pkiBundle`
 at a durable key location — nixboot asserts that combination is complete
 before it will evaluate. See [CONTRACT.md](CONTRACT.md) for every option and
 the assertions/warnings that keep them from silently disagreeing with each

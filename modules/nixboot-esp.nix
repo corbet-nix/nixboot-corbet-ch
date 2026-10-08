@@ -8,12 +8,14 @@
 # (`espSourcePart` device defaults) come from lib/boot-facts.nix.
 {
   config,
+  options,
   lib,
   pkgs,
   ...
 }:
 let
   cfg = config.nixboot;
+  lzbt = import ../lib/lanzaboote-guard.nix { inherit lib options; };
   facts = import ../lib/boot-facts.nix {
     inherit lib cfg;
     nsImages = config.nixstorage.layout.images or { };
@@ -159,11 +161,15 @@ in
     };
   };
   config = lib.mkIf cfg.enable (lib.mkMerge [
+    # Boot counting is a lanzaboote-stub mechanism: written only with the optional lanzaboote
+    # module composed (bootCounting.tries asserts loader.program = "lanzaboote", which asserts
+    # that composition -- modules/nixboot.nix).
+    (lzbt.writes {
+      bootCounting.initialTries = lib.mkIf (cfg.bootCounting.tries != null) (
+        lib.mkOverride 500 cfg.bootCounting.tries
+      );
+    })
     {
-          boot.lanzaboote.bootCounting.initialTries = lib.mkIf (cfg.bootCounting.tries != null) (
-            lib.mkOverride 500 cfg.bootCounting.tries
-          );
-
           # ── secureBoot.pkiBundle / keySource actually reach lanzaboote's own knobs ──
           # THE GAP THIS CLOSES: every OTHER piece of this module that touches Secure Boot keys
           # (sbctlCompat's /etc/sbctl/sbctl.conf, nixboot-enroll-sb, tools.sbctl's default,

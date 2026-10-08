@@ -21,8 +21,8 @@
         # Three files, one option namespace: modules/extra-entries.nix adds
         # nixboot.extraEntries.* alongside modules/nixboot.nix's own option
         # tree, the same "reads options it does not declare" composition
-        # this module already uses for boot.lanzaboote.* (see the "ONE
-        # EXTERNAL DEPENDENCY" note in modules/nixboot.nix) -- here between
+        # this module uses for the OPTIONAL boot.lanzaboote.* backend (see the
+        # "OPTIONAL BACKEND" note in modules/nixboot.nix) -- here between
         # two files of the SAME flake rather than across flakes, so both are
         # always composed together.
         nixboot = {
@@ -36,14 +36,15 @@
         default = self.nixosModules.nixboot;
       };
 
-      # ONE EXTERNAL DEPENDENCY THIS FLAKE DOES NOT PROVIDE: consumers who set
-      # nixboot.loader.program = "lanzaboote" must compose the
-      # separate lanzaboote flake's own NixOS module (github:nix-community/
-      # lanzaboote) into their host alongside this one -- see the "ONE
-      # EXTERNAL DEPENDENCY" note at the top of modules/nixboot.nix. Not
-      # listed as an input here on purpose: this module writes to
-      # boot.lanzaboote.* options but never imports that module itself, so
-      # nixboot stays usable on hosts that never touch lanzaboote at all.
+      # OPTIONAL BACKEND THIS FLAKE DOES NOT PROVIDE: only consumers who set
+      # nixboot.loader.program = "lanzaboote" compose the separate lanzaboote
+      # flake's own NixOS module (github:nix-community/lanzaboote) into their
+      # host alongside this one (an assertion tells them when they forgot) --
+      # see the "OPTIONAL BACKEND" note at the top of modules/nixboot.nix. Not
+      # listed as an input here on purpose: this module defines boot.lanzaboote.*
+      # values only when the host's evaluation declares those options, and
+      # never imports that module itself, so nixboot stays usable on hosts that
+      # never touch lanzaboote at all, with no lanzaboote entry in their lock.
       # `loader.program = "limine"` needs NO such composition -- limine ships
       # inside nixpkgs itself, see the same header note.
 
@@ -74,11 +75,11 @@
         };
       });
 
-      # Property tests plus sandboxed image and VM checks; no lanzaboote input (every fixture
-      # below deliberately stays on loader.program = "systemd-boot" / "none"
-      # so the property fixtures never need the external
-      # lanzaboote module at all; limine fixtures need no such fixture at all,
-      # since limine ships inside nixpkgs -- see checks/default.nix's own
+      # Property tests plus sandboxed image and VM checks; no lanzaboote input (the
+      # lanzaboote fixtures compose a bare stand-in option module, and the "bare"
+      # fixtures compose nothing to prove non-lanzaboote hosts need no such
+      # module; limine fixtures need no stand-in at all, since limine ships
+      # inside nixpkgs -- see checks/fixtures.nix and checks/default.nix's own
       # header). See checks/default.nix's own header, and checks/system-
       # manager.nix for the separate `lib.evalModules` stub-eval suite
       # covering the native systemd-boot backend (the same technique

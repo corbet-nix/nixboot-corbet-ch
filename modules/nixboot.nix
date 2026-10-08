@@ -86,20 +86,26 @@
 #           though a suspend/resume cycle is boot-adjacent. Two managers
 #           on one kernel-param list is exactly the mistake nixpower's own
 #           header warns against.
-# ONE EXTERNAL DEPENDENCY THIS MODULE DOES NOT PROVIDE: `boot.lanzaboote.*`
+# OPTIONAL BACKEND THIS MODULE DOES NOT PROVIDE (lanzaboote): `boot.lanzaboote.*`
 # is not a stock NixOS option -- it is defined by the separate lanzaboote
-# flake's own NixOS module. nixboot WRITES to those options when
-# loader.program = "lanzaboote" but does not import that module itself
-# (self-contained on purpose, same reasoning as a sibling hardware-power
-# module in this house style, so this can be lifted into a public `nixboot`
-# flake unchanged). Whoever composes host module lists MUST include
-# lanzaboote's module on every host this module is imported on, not just
-# the hosts that use it -- an LXC guest (loader.program = "none") still
-# needs `boot.lanzaboote.enable` to EXIST as an option so this module can
-# set it to `false` without an eval error. This is the same shape as the
-# existing composition: the lanzaboote module is already added once across every host,
-# not per-host (evidence: one top-level flake composes the lanzaboote module
-# once, at the top level, not per host).
+# flake's own NixOS module, which nixboot never imports and has no flake input
+# for. The dependency is one-directional and OPTIONAL: a host composes that
+# module only when it sets loader.program = "lanzaboote".
+#   - loader.program = "systemd-boot" | "limine" | "none": the lanzaboote module
+#     is not needed and not touched. When it IS composed anyway (a fleet that
+#     adds it globally), nixboot stays the single owner of its enable knob and
+#     writes `boot.lanzaboote.enable = mkOverride 500 false`, so a profile's
+#     mkDefault cannot enable it next to another loader.
+#   - loader.program = "lanzaboote": every `boot.lanzaboote.*` write (enable,
+#     pkiBundle, autoGenerateKeys.enable, bootCounting.initialTries, package)
+#     exists only when the lanzaboote module is composed, and an assertion
+#     below tells the operator to compose it when it is not. The lanzaboote
+#     options are therefore never DEFINED on a host that did not bring them --
+#     a definition of an undeclared option is an eval error even under `mkIf
+#     false`, so the guard is structural (lib/lanzaboote-guard.nix), not a
+#     condition.
+# This keeps a consumer's evaluation and lock file free of the lanzaboote flake
+# and everything it pulls in unless the host actually uses it.
 #
 # `loader.program = "limine"` needs NO SUCH COMPOSITION STEP: unlike
 # lanzaboote, `boot.loader.limine.*` ships INSIDE nixpkgs itself
@@ -107,8 +113,8 @@
 # module -- nothing to add to a host's module list, nothing this flake
 # could accidentally break by not tracking it). This is also why limine's
 # own eval-tests in checks/default.nix need no fake stand-in module the way
-# `fakeLanzabooteModule` does there for lanzaboote: nixpkgs already provides
-# the real thing.
+# `fakeLanzabooteModule` does there for the lanzaboote fixtures: nixpkgs
+# already provides the real thing.
 #
 # PRIORITY DISCIPLINE -- read before touching any `boot.loader.*` write in
 # this file: always `lib.mkOverride 500`, NEVER `lib.mkForce`. `mkOverride
@@ -124,6 +130,7 @@
 # `mkForce` no matter what either side wants.
 {
   config,
+  options,
   lib,
   pkgs,
   ...
@@ -131,6 +138,7 @@
 
 let
   cfg = config.nixboot;
+  lzbt = import ../lib/lanzaboote-guard.nix { inherit lib options; };
   facts = import ../lib/boot-facts.nix {
     inherit lib cfg;
     nsImages = config.nixstorage.layout.images or { };
@@ -228,6 +236,14 @@ in
       lib.mkMerge [
         {
           assertions = [
+            {
+              # lanzaboote is the one OPTIONAL backend: its option tree comes from a module nixboot
+              # does not import. Choosing it without composing that module would otherwise leave
+              # the loader choice silently unapplied (every boot.lanzaboote.* write is skipped when
+              # the options are absent), so refuse with the instruction instead.
+              assertion = cfg.loader.program != "lanzaboote" || lzbt.composed;
+              message = lzbt.composeMessage;
+            }
             {
               assertion = cfg.bootCounting.tries == null || cfg.loader.program == "lanzaboote";
               message = "nixboot.bootCounting.tries is set but loader.program != \"lanzaboote\" -- boot counting is a lanzaboote-stub-only mechanism (it is the lanzaboote stub that decrements the +N suffix) and would silently do nothing on any other loader, including limine, which has no such counter at all. Either drop bootCounting.tries or switch loader.program.";

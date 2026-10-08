@@ -92,6 +92,12 @@ let
     ./check-limine-with-secureBoot-eval-fails.nix
     ./check-systemd-boot-with-consoleMode-eval-succeeds.nix
     ./check-limine-clean-eval-succeeds.nix
+    ./check-bare-limine-without-lanzaboote-module-eval-succeeds.nix
+    ./check-bare-systemd-boot-and-none-without-lanzaboote-module-eval-succeeds.nix
+    ./check-bare-consumer-never-declares-or-defines-boot-lanzaboote.nix
+    ./check-lanzaboote-without-module-eval-fails-with-compose-assertion.nix
+    ./check-lanzaboote-features-without-module-fail-with-compose-assertion.nix
+    ./check-composed-lanzaboote-with-other-loader-keeps-enable-false.nix
     ./check-limine-bios-device-renders-hybrid-into-limine-namespace.nix
     ./check-limine-bios-support-stays-off-without-bios-device.nix
     ./check-bios-device-without-limine-eval-fails.nix

@@ -32,18 +32,19 @@ layering rule forbids — two managers on one knob, silently fighting or
 silently losing. Power policy stays with whichever module owns power. See
 `modules/nixboot.nix:47-50`.
 
-## Why does nixboot write to `boot.lanzaboote.*` without importing the
-lanzaboote module?
+## Do I need the lanzaboote module if I use limine or systemd-boot?
 
-Self-containment: nixboot has no opinion about *how* `boot.lanzaboote.*`
-gets defined, only about *what value* it should have when
-`loader.program = "lanzaboote"`. That keeps nixboot importable into a host
-that never touches lanzaboote at all, with zero dead weight. The tradeoff is
-explicit: whoever composes a host's module list must import lanzaboote's
-own module on every host nixboot is imported on — including hosts that
-leave it disabled — or evaluation fails the moment *any* host in the same
-flake sets `loader.program = "lanzaboote"`. See
-`modules/nixboot.nix:60-73`.
+No. lanzaboote is an optional backend: nixboot neither imports its module nor
+has a flake input for it, and it defines `boot.lanzaboote.*` values only when
+the host's evaluation declares those options (`lib/lanzaboote-guard.nix`).
+Hosts on `systemd-boot`, `limine` or `none` evaluate without the lanzaboote
+module and without the lanzaboote flake in their lock. A host that sets
+`loader.program = "lanzaboote"` composes lanzaboote's own NixOS module next to
+nixboot's; if it forgets, an assertion says exactly which module to add
+instead of failing with a missing-option error. When the module *is* composed
+on a host that uses another loader, nixboot keeps `boot.lanzaboote.enable`
+pinned to `false` (`mkOverride 500`) so a profile cannot enable both. See
+CONTRACT.md B12 and the "OPTIONAL BACKEND" note in `modules/nixboot.nix`.
 
 ## Why `lib.mkOverride 500` everywhere, never `lib.mkForce`?
 

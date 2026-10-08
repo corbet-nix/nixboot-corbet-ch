@@ -3,16 +3,19 @@
 #
 # Composed into modules/nixboot.nix via `imports` (same `options.nixboot`
 # namespace). Owns `loader.*` + `console.*` and the bootloader
-# installation wiring: the `boot.loader` merge, lanzaboote enablement, the
-# console kernel command line, and the self-heal unit.
+# installation wiring: the `boot.loader` merge, lanzaboote enablement (only
+# when the optional lanzaboote module is composed -- lib/lanzaboote-guard.nix),
+# the console kernel command line, and the self-heal unit.
 {
   config,
+  options,
   lib,
   pkgs,
   ...
 }:
 let
   cfg = config.nixboot;
+  lzbt = import ../lib/lanzaboote-guard.nix { inherit lib options; };
   facts = import ../lib/boot-facts.nix {
     inherit lib cfg;
     nsImages = config.nixstorage.layout.images or { };
@@ -330,6 +333,16 @@ in
     };
   };
   config = lib.mkIf cfg.enable (lib.mkMerge [
+    # boot.lanzaboote.* is declared by the OPTIONAL external lanzaboote module, never by this
+    # one (see the "OPTIONAL BACKEND" note in modules/nixboot.nix). It is written only when that
+    # module is composed into the host: nixboot stays the single owner of the enable knob there
+    # (mkOverride 500, so a profile's mkDefault cannot enable lanzaboote next to another loader),
+    # and writes nothing at all on a host that never composed it. loader.program = "lanzaboote"
+    # without the module is refused by an assertion in modules/nixboot.nix, not by a missing-
+    # option evaluation error.
+    (lzbt.writes {
+      enable = lib.mkOverride 500 (cfg.loader.program == "lanzaboote");
+    })
     {
           boot.loader = lib.mkMerge [
             # nixboot never supports grub, on any host, regardless of loader.program
@@ -399,11 +412,6 @@ in
             })
           ];
 
-          # boot.lanzaboote.* is defined by the external lanzaboote flake module,
-          # not by this one -- see the header note on why that module must be
-          # composed alongside nixboot on every host, including ones that leave
-          # it disabled.
-          boot.lanzaboote.enable = lib.mkOverride 500 (cfg.loader.program == "lanzaboote");
           boot.kernelParams = lib.mkIf (cfg.console.primary != null) (
             if cfg.console.primary == "serial" then
               [

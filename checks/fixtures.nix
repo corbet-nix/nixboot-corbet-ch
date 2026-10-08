@@ -28,15 +28,15 @@ let
     printf 'console=ttyS0\n' > $out/kernel-params
   '';
 
-  # nixboot.nix writes `boot.lanzaboote.enable` and
-  # `boot.lanzaboote.bootCounting.initialTries` UNCONDITIONALLY (see its own
-  # "ONE EXTERNAL DEPENDENCY" header note: every host importing nixboot must
-  # compose the real lanzaboote flake module, even hosts that leave it
-  # disabled). This flake deliberately does not carry lanzaboote as an input
-  # (see flake.nix), so these eval-only fixtures need just enough of that
-  # option surface to exist -- a bare stand-in, never the real stub/signing
-  # behavior, which is exactly why every fixture below stays on
-  # loader.program = "systemd-boot" / "none" rather than "lanzaboote".
+  # lanzaboote is nixboot's OPTIONAL backend (see the "OPTIONAL BACKEND" header
+  # note in modules/nixboot.nix and lib/lanzaboote-guard.nix): nixboot writes
+  # `boot.lanzaboote.*` only when the host composed the real lanzaboote flake
+  # module, and asserts that composition when loader.program = "lanzaboote".
+  # This flake deliberately does not carry lanzaboote as an input (see
+  # flake.nix), so the fixtures that DO compose it use just enough of that
+  # option surface -- a bare stand-in, never the real stub/signing behavior.
+  # `evalFor` composes it (the lanzaboote fixtures need it); `evalForBare`
+  # composes nothing, which is what every non-lanzaboote consumer looks like.
   fakeLanzabooteModule = { lib, ... }: {
     options.boot.lanzaboote = {
       enable = lib.mkOption {
@@ -64,13 +64,16 @@ let
     };
   };
 
-  evalFor =
-    extraConfig:
+  # Full evaluation (config, options, ...) over an explicit list of optional backend modules.
+  evalFullWith =
+    backendModules: extraConfig:
     (import (nixpkgs + "/nixos/lib/eval-config.nix") {
       inherit system;
       modules = [
         nixbootModule
-        fakeLanzabooteModule
+      ]
+      ++ backendModules
+      ++ [
         {
           nixboot.enable = true;
           # loader.program has NO default by design (nixboot.nix's own
@@ -92,13 +95,32 @@ let
           system.stateVersion = "25.05";
         }
       ];
-    }).config;
+    });
+
+  evalFor = extraConfig: (evalFullWith [ fakeLanzabooteModule ] extraConfig).config;
+
+  # A consumer that composed NO optional backend module (no lanzaboote): the shape of every
+  # host on systemd-boot, limine or none. Returns the whole evaluation so a check can look at
+  # `options` as well as `config`.
+  evalForBare = extraConfig: evalFullWith [ ] extraConfig;
 
   # NixOS's real assertion enforcement lives at system.build.toplevel (lib.asserts wraps it
   # in a throw); reading config.assertions is passive and proves nothing on its own.
   evalFailsBuild =
     extraConfig:
     !(builtins.tryEval (builtins.seq (evalFor extraConfig).system.build.toplevel true)).success;
+
+  evalBareFailsBuild =
+    extraConfig:
+    !(builtins.tryEval (builtins.seq (evalForBare extraConfig).config.system.build.toplevel true))
+    .success;
+
+  # The messages of the assertions that FAILED in a bare evaluation. Reading them proves the
+  # evaluation got as far as the assertion list -- i.e. the failure is nixboot's own refusal,
+  # not an "option does not exist" evaluation error from an undeclared boot.lanzaboote.*.
+  bareFailedAssertionMessages =
+    extraConfig:
+    map (a: a.message) (lib.filter (a: !a.assertion) (evalForBare extraConfig).config.assertions);
 
   check = name: ok: detail: { inherit name ok detail; };
 
@@ -335,7 +357,10 @@ in
     fakeToplevel
     fakeLanzabooteModule
     evalFor
+    evalForBare
     evalFailsBuild
+    evalBareFailsBuild
+    bareFailedAssertionMessages
     check
     pathNames
     cfg-none-unsigned

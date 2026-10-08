@@ -8,12 +8,14 @@
 # lib/mk-enroll-sb.nix, exposed as `system.build.nixbootEnrollSb`).
 {
   config,
+  options,
   lib,
   pkgs,
   ...
 }:
 let
   cfg = config.nixboot;
+  lzbt = import ../lib/lanzaboote-guard.nix { inherit lib options; };
   facts = import ../lib/boot-facts.nix {
     inherit lib cfg;
     nsImages = config.nixstorage.layout.images or { };
@@ -142,14 +144,15 @@ in
     };
   };
   config = lib.mkIf cfg.enable (lib.mkMerge [
+    # Only with the optional lanzaboote module composed; secureBoot.enable asserts
+    # loader.program = "lanzaboote", which in turn asserts that composition (modules/nixboot.nix).
+    (lzbt.writes {
+      pkiBundle = lib.mkIf cfg.secureBoot.enable (lib.mkOverride 500 cfg.secureBoot.pkiBundle);
+      autoGenerateKeys.enable = lib.mkIf cfg.secureBoot.enable (
+        lib.mkOverride 500 (cfg.secureBoot.keySource == "autogenerate")
+      );
+    })
     {
-          boot.lanzaboote.pkiBundle = lib.mkIf cfg.secureBoot.enable (
-            lib.mkOverride 500 cfg.secureBoot.pkiBundle
-          );
-          boot.lanzaboote.autoGenerateKeys.enable = lib.mkIf cfg.secureBoot.enable (
-            lib.mkOverride 500 (cfg.secureBoot.keySource == "autogenerate")
-          );
-
           # ── generate-sb-keys landlock/ENOENT workaround (autogenerate path only) ──
           # CONFIRMED BY DIRECT REPRODUCTION on the source host:
           # lanzaboote's `generate-sb-keys.service` runs plain `sbctl create-keys` with its landlock

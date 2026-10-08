@@ -11,12 +11,14 @@
 # UKIs remain extraEntries' separate ownership domain.
 {
   config,
+  options,
   lib,
   pkgs,
   ...
 }:
 let
   cfg = config.nixboot;
+  lzbt = import ../lib/lanzaboote-guard.nix { inherit lib options; };
   capacity = cfg.generations.capacity;
   extraEntries = config.nixboot.extraEntries or { };
 
@@ -399,8 +401,14 @@ in
     })
 
     (lib.mkIf (cfg.enable && capacity.enable && capacity.lanzabootePackage != null) {
-      boot.lanzaboote.package = lib.mkOverride 500 retainedLzbt;
       system.build.nixbootLanzabooteRetention = retainedLzbt;
+    })
+    # capacity.enable asserts loader.program = "lanzaboote", which asserts that the optional
+    # lanzaboote module is composed (modules/nixboot.nix); the write exists only when it is.
+    (lzbt.writes {
+      package = lib.mkIf (cfg.enable && capacity.enable && capacity.lanzabootePackage != null) (
+        lib.mkOverride 500 retainedLzbt
+      );
     })
   ];
 }

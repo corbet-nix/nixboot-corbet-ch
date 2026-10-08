@@ -225,14 +225,34 @@ mechanisms. The current module has not completed that migration and still
 expects consumer-supplied kernel and layout values (`modules/nixboot.nix`,
 current SCOPE block).
 
-**B12 — The lanzaboote module is a required composition, not a dependency
-this flake pulls in.**
-nixboot writes to `boot.lanzaboote.*` — an option surface it does not
-define — without importing the lanzaboote flake module itself. Every host
-list that imports nixboot must also compose lanzaboote's own module,
-including hosts that leave it disabled, or evaluation fails the moment any
-host anywhere sets `loader.program = "lanzaboote"`
-(`modules/nixboot.nix:60-73, 418-425`).
+**B12 — lanzaboote is an optional backend: only a host that chooses it
+composes its module.**
+`boot.lanzaboote.*` is an option surface nixboot does not define and never
+imports (no flake input, no `imports` entry). nixboot defines a value there
+only when the consuming evaluation actually declares those options
+(`lib/lanzaboote-guard.nix`: a structural test of `options`, because the NixOS
+module system rejects a definition of an undeclared option even under
+`mkIf false`). Consequences, all part of the contract:
+
+- A host on `loader.program = "systemd-boot"`, `"limine"` or `"none"` evaluates
+  without the lanzaboote module and without the lanzaboote flake in its lock.
+  Nothing in nixboot forces a consumer to compose another flake's module just
+  to get option declarations.
+- When the lanzaboote module *is* composed (for example fleet-wide) and the
+  host uses another loader, nixboot stays the single owner of
+  `boot.lanzaboote.enable` and writes `lib.mkOverride 500 false`, so a
+  profile's `mkDefault true` cannot enable lanzaboote next to another loader.
+  Every other lanzaboote write (`pkiBundle`, `autoGenerateKeys.enable`,
+  `bootCounting.initialTries`, `package`) exists only for the feature that
+  asked for it, which is itself lanzaboote-only (B5, boot counting, capacity
+  retention).
+- `loader.program = "lanzaboote"` without the module composed is an
+  **assertion failure** that names the module to add
+  (`inputs.lanzaboote.nixosModules.lanzaboote`), never an "option does not
+  exist" evaluation error and never a silently unapplied loader choice.
+- This is the general rule for nixboot's optional backends: the dependency
+  points from the host composition to the backend, never from nixboot to the
+  backend.
 
 **B13 — An extra entry's name must not collide with either loader's own
 generation-GC prefix, and must resolve to a unique ESP path.**
@@ -302,7 +322,7 @@ carefully neutralize one knob at a time, just to reuse this one mechanism
 own refusals, never a silent fallthrough into systemd-boot's.**
 `loader.program = "limine"` renders into `boot.loader.limine.*` (a stock
 nixpkgs module -- unlike lanzaboote, no external flake composition is
-needed, `modules/nixboot.nix`'s own "ONE EXTERNAL DEPENDENCY" header note).
+needed, `modules/nixboot.nix`'s own "OPTIONAL BACKEND" header note).
 Only the knobs that genuinely carry over do: `loader.editor` →
 `enableEditor`, `generations.keep` → `maxGenerations`, `loader.efiVariables`
 → the shared `boot.loader.efi.canTouchEfiVariables` (limine's own
@@ -710,7 +730,11 @@ post-signature-tamper refusals in `checks/uki-signing.nix`).
   only the disposable guest, reboot with Secure Boot enabled in user mode, and
   execution of the exact signed UKI).
 - **Automated today, at the eval/build level, without a VM** (see
-  `checks/default.nix` and `checks/system-manager.nix`): B13, B14, B17, B18,
+  `checks/default.nix` and `checks/system-manager.nix`): B12 (a host on limine, systemd-boot or none
+  evaluates with no lanzaboote module; `loader.program = "lanzaboote"` without
+  it is refused by the compose assertion, including with Secure Boot, boot
+  counting or capacity retention; a composed module keeps
+  `boot.lanzaboote.enable` owned by nixboot), B13, B14, B17, B18,
   B19, B20 (the option-surface and rendering half — real system-manager
   enrollment enforcement is out of this repo's reach, see
   `checks/system-manager.nix`'s own header), B21 (pkiBundle/keySource reach
