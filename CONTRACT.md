@@ -215,9 +215,10 @@ boot setting is not evidence it took.
 
 **B11 — Source facts stay authoritative while nixboot owns their boot-time
 projection.**
-The target class backend owns selection and packaging of the kernel/initrd
-that actually boots, plus the boot-medium constraints required to reach
-switch-root. nixcpu/nixfs/nixstorage/nixluks remain authoritative for
+The target class backend owns packaging of the kernel/initrd that actually
+boots into the boot artifact, plus the boot-medium constraints required to
+reach switch-root; which kernel package that is (line, CPU level, LTO, ZFS
+pairing) is nixkernel's selection. nixcpu/nixfs/nixstorage/nixluks remain authoritative for
 architecture, filesystem, physical-layout and encrypted-member facts;
 nixpower remains authoritative for sleep/ASPM/EPP policy. nixboot consumes
 those facts without repeating them or replacing their physical/runtime

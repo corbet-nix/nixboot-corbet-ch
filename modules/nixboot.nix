@@ -72,11 +72,12 @@
 #           with whoever lays out that stick (e.g. nixnas's own
 #           `boot.usb.*`); this module only ever answers whether the
 #           initrd can see a USB device at all.
-#   NOT   : kernel packaging -- variant/march/lto, the ZFS kernel module
-#           pairing, substituter choice. A foreign domain by the same rule
-#           that put PCI/USB power in nixpower and not nixbmc: this stays
-#           with whoever packages the kernel (nixnas today; a future
-#           `nixkernel` is the right home, not this file).
+#   NOT   : kernel selection -- line/CPU level/lto, the ZFS kernel module
+#           pairing, the kernel source's substituter, kernel floors. A
+#           foreign domain by the same rule that put PCI/USB power in
+#           nixpower and not nixbmc: it is nixkernel's (corbet-nix/nixkernel),
+#           whose fallback entry is a specialisation this module's loaders
+#           list like any other.
 #   NOT   : disk-layout identity -- LUKS members, ZFS pool import, the
 #           store/hot vs store/usb split, and impermanence/persist.*. Nixboot
 #           never releases a disk key. Its TPM use is limited to the

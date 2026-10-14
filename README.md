@@ -78,10 +78,12 @@ managers fighting over it:
   constraints required to reach switch-root; it never retypes or destroys
   the underlying storage.
 - **Source-domain policy.** nixcpu, nixfs, nixgpu and related domains supply
-  architecture, microcode, filesystem and hardware requirements. The target
-  nixboot class backend selects and packages the booted kernel/initrd from
-  those facts; it does not become a second source of CPU, filesystem or GPU
-  policy.
+  architecture, microcode, filesystem and hardware requirements. Which kernel
+  package boots (line, CPU level, LTO, its ZFS pairing, kernel floors) is
+  [nixkernel](https://git.corbet.ch/corbet-nix/nixkernel)'s; nixboot builds and
+  verifies the boot artifact around that kernel and lists nixkernel's fallback
+  entry like any other specialisation. It does not become a second source of
+  CPU, kernel, filesystem or GPU policy.
 - **Power policy.** Sleep/suspend, ASPM, EPP — boot-adjacent, but a second
   manager on the same kernel-param surface is exactly the failure mode this
   module's own layering rule forbids.
@@ -165,10 +167,10 @@ common artifact (`nixboot.imageArtifact.deviceClass` / `.role`) and
 provider-neutral disk gate. Today the
 NixOS backend uses `nixboot.*`, the system-manager backend uses the separate
 `nixboot.systemdBoot.*` tree, no Home Manager module is exported, and no
-complete cross-plane device-class/boot-role schema has landed. Kernel selection/packaging and some
-boot-medium construction also still live in class or consumer repos. Those
-move into the class backends here while their source facts stay in the
-specialist domains. nixboot's current maintainer timers and slot rotation are
+complete cross-plane device-class/boot-role schema has landed. Kernel package
+selection lives in nixkernel. Some boot-medium construction still lives in
+class or consumer repos; it moves into the class backends here while its source
+facts stay in the specialist domains. nixboot's current maintainer timers and slot rotation are
 implemented behavior, but delivery responsibility moves to nixdeploy rather
 than remaining a second deployment system.
 
