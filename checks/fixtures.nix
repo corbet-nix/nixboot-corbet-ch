@@ -104,6 +104,20 @@ let
   # `options` as well as `config`.
   evalForBare = extraConfig: evalFullWith [ ] extraConfig;
 
+  # nixpkgs REMOVED `boot.initrd.systemd.enable` (the scripted initrd is gone; the systemd
+  # initrd is the only one). A removed option is still declared, but with `visible = false`
+  # and an `apply` that throws when the value is forced -- so a fixture may only SET it while
+  # it is still visible. Reading the option's own `visible` flag forces neither the apply nor
+  # `config`; `or true` keeps the guard conservative if the option ever disappears entirely.
+  systemdInitrdOptionPresent = (evalForBare { }).options.boot.initrd.systemd.enable.visible or true;
+
+  # The conditional definition the fixtures below use instead of a bare
+  # `boot.initrd.systemd.enable = true`: on a pin where the option is gone there is nothing
+  # to turn on, because the systemd initrd is the only initrd.
+  systemdInitrdOn = lib.optionalAttrs systemdInitrdOptionPresent {
+    boot.initrd.systemd.enable = true;
+  };
+
   # NixOS's real assertion enforcement lives at system.build.toplevel (lib.asserts wraps it
   # in a throw); reading config.assertions is passive and proves nothing on its own.
   evalFailsBuild =
@@ -320,18 +334,20 @@ let
   };
 
   # ── remoteUnlock.enable -> tpm_crb/tpm_tis reach the initrd's own module set ───────────
-  # boot.initrd.systemd.enable = true is REQUIRED here: the sealed path writes
-  # entirely into boot.initrd.systemd.services.*, which the classic initrd builder never
-  # renders. A representative valid sealed-path host sets it, exactly as nixnas's own
-  # boot glue does explicitly.
-  cfg-remoteunlock-tpm2 = evalFor {
-    nixboot.remoteUnlock.enable = true;
-    nixboot.remoteUnlock.authorizedKeys = [ "ssh-ed25519 AAAAfake test@example" ];
-    nixboot.secureBoot.enable = true;
-    nixboot.loader.program = "lanzaboote";
-    nixboot.secureBoot.pkiBundle = "/nix/lanzaboote/pki";
-    boot.initrd.systemd.enable = true;
-  };
+  # A systemd initrd is REQUIRED here: the sealed path writes entirely into
+  # boot.initrd.systemd.services.*, which the classic initrd builder never renders (nixpkgs
+  # has since removed that builder AND the `boot.initrd.systemd.enable` switch -- see
+  # `systemdInitrdOn` above, which sets it only while this nixpkgs still has the option).
+  cfg-remoteunlock-tpm2 = evalFor (
+    {
+      nixboot.remoteUnlock.enable = true;
+      nixboot.remoteUnlock.authorizedKeys = [ "ssh-ed25519 AAAAfake test@example" ];
+      nixboot.secureBoot.enable = true;
+      nixboot.loader.program = "lanzaboote";
+      nixboot.secureBoot.pkiBundle = "/nix/lanzaboote/pki";
+    }
+    // systemdInitrdOn
+  );
 
   # Flip side: disabled remote unlock needs no TPM drivers.
   cfg-remoteunlock-disabled = evalFor { };
@@ -358,6 +374,8 @@ in
     fakeLanzabooteModule
     evalFor
     evalForBare
+    systemdInitrdOptionPresent
+    systemdInitrdOn
     evalFailsBuild
     evalBareFailsBuild
     bareFailedAssertionMessages

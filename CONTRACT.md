@@ -478,7 +478,11 @@ module only renders into the actual initrd when
 failure, not a boot that quietly serves no host key at all — the same
 "setting requested, quietly not applied" bug class B4 already refuses for
 `bootCounting` (`modules/nixboot.nix`; proved both directions in
-`checks/default.nix`).
+`checks/default.nix`). nixpkgs has since removed that option (the scripted
+initrd is gone; the systemd initrd is the only one): the assertion only reads
+the value while the option is a live, visible one, so on such a pin the
+requirement holds by construction rather than being checked, while older pins
+keep the full refusal.
 
 The runtime producer is also exported as `lib.mkTpmSshCredential`. This keeps
 the credential format, name, PCR self-test, atomic replacement, and failure
@@ -741,7 +745,9 @@ post-signature-tamper refusals in `checks/uki-signing.nix`).
   `checks/system-manager.nix`'s own header), B21 (pkiBundle/keySource reach
   `boot.lanzaboote.*`, and the landlock workaround applies only on the
   autogenerate path), B23 (the `boot.initrd.systemd.enable` requirement
-  fires when remote unlock is active and stays silent when it is not),
+  fires when remote unlock is active and stays silent when it is not; on nixpkgs
+  pins that removed the option the requirement holds by construction, because
+  the systemd initrd is then the only initrd),
   B24 (`nixbootEnrollSb` is present in `system.build` and its derivation
   builds/shellchecks cleanly), B25 (the unit and its pacman hook are rendered
   when enabled and absent when not, the unit is the only one in the backend

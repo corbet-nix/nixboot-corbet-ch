@@ -171,9 +171,11 @@ in
                 serviceConfig.ExecStart = lib.mkForce "${pkgs.sbctl}/bin/sbctl create-keys --disable-landlock";
               };
 
-          # boot.initrd.systemd.enable is deliberately not owned here. Remote unlock
-          # asserts that a composing host enabled it, while a host using only the other
-          # nixboot mechanisms remains free to choose its initrd implementation.
+          # A systemd initrd is deliberately not owned here. Remote unlock asserts that
+          # the composing host's initrd is a systemd one (on older nixpkgs via the
+          # `boot.initrd.systemd.enable` switch, which upstream has since removed and thus
+          # made unconditional), while a host using only the other nixboot mechanisms
+          # remains free to choose its initrd implementation where a choice still exists.
 
           # Console ordering: reorder, never drop. Both console= parameters are
           # ALWAYS present when console.primary is managed -- removing

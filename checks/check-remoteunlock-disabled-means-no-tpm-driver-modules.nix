@@ -16,6 +16,8 @@
   "boot.initrd.availableKernelModules: ${builtins.toJSON cfg-remoteunlock-disabled.boot.initrd.availableKernelModules}"
 )
 
-# --- remoteUnlock requires boot.initrd.systemd.enable. The NIC/DHCP block writes
-# boot.initrd.systemd.network.enable = true unconditionally, which nixpkgs' own
-# resolved.nix then refuses outside systemd stage 1 -----------------------------
+# --- remoteUnlock requires a systemd initrd. The NIC/DHCP block writes
+# boot.initrd.systemd.network.enable = true unconditionally, which older nixpkgs'
+# resolved.nix refuses outside systemd stage 1; nixpkgs has since removed both the
+# scripted initrd and the boot.initrd.systemd.enable switch, so the systemd initrd
+# is now the only one and that condition holds by construction ------------------

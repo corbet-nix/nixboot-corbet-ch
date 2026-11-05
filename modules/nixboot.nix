@@ -332,7 +332,17 @@ in
               # exposed. Refused here, with an honest explanation, rather than left for nixpkgs' own unrelated
               # resolved.nix assertion to surface with no mention of remoteUnlock at
               # all.
-              assertion = !ru.enable || config.boot.initrd.systemd.enable;
+              #
+              # nixpkgs has since REMOVED `boot.initrd.systemd.enable` (the scripted
+              # initrd is gone; the systemd initrd is the only one). A removed option is
+              # still declared, but with `visible = false` and an `apply` that throws as
+              # soon as the value is forced -- so only read it while it is still a live
+              # (visible) option. On a pin where it is gone the requirement holds by
+              # construction, since every initrd is then a systemd initrd.
+              assertion =
+                !ru.enable
+                || !(options.boot.initrd.systemd.enable.visible or true)
+                || config.boot.initrd.systemd.enable;
               message = ''
                 nixboot.remoteUnlock.enable requires boot.initrd.systemd.enable = true. The
                 NIC/DHCP wiring writes boot.initrd.systemd.network.enable = true, which nixpkgs' own
