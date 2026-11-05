@@ -1,0 +1,32 @@
+# The Crow pipeline .crow/ci.yaml of this repository (trusted pushes: `nix flake check --all-systems`), ported to Forgejo Actions by SC1 on 2026-11-05. Same command, same triggers
+# (pushes to main and manual); runs on the trusted runner. --all-systems is intentional: a plain flake check can report success after omitting checks that are incompatible with
+# the runner system; --keep-going reports every failing check in one run.
+name: flake-check
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+concurrency:
+  group: flake-check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  flake-check:
+    runs-on: heavy
+    timeout-minutes: 120
+    steps:
+      - name: Fetch the exact commit
+        env:
+          CCID_FORGE_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          git init --quiet .
+          git remote remove origin 2>/dev/null || true
+          git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
+          fetch() { git -c "http.extraHeader=Authorization: token $CCID_FORGE_TOKEN" fetch --quiet --depth 1 origin "${{ github.sha }}"; }
+          fetch || { echo "local copy lacks ${{ github.sha }}, fetching from the forge" >&2; GIT_CONFIG_COUNT=0 fetch; }
+          git checkout --quiet --force --detach FETCH_HEAD
+          git clean --quiet -ffdx
+      - name: flake-check
+        run: |
+          set -eu
+          nix flake check --all-systems --keep-going --print-build-logs
