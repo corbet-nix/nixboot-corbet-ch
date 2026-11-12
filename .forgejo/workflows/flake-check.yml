@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   flake-check:
-    runs-on: heavy
+    runs-on: linux
     timeout-minutes: 120
     steps:
       - name: Fetch the exact commit
