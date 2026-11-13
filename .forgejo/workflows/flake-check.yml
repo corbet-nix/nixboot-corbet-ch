@@ -23,7 +23,10 @@ jobs:
           git remote remove origin 2>/dev/null || true
           git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
           fetch() { git -c "http.extraHeader=Authorization: token $CCID_FORGE_TOKEN" fetch --quiet --depth 1 origin "${{ github.sha }}"; }
-          fetch || { echo "local copy lacks ${{ github.sha }}, fetching from the forge" >&2; GIT_CONFIG_COUNT=0 fetch; }
+          # The runner routes this fetch to the srv git copy (its system gitconfig), a push mirror that gets a commit seconds after the push while this job
+          # starts within a fraction of a second: the copy may not have the commit yet ("not our ref"). Then the forge itself is asked, which needs the system
+          # gitconfig switched off as well: GIT_CONFIG_COUNT=0 alone leaves the rewrite to the copy in place and the "fallback" asks the same copy again.
+          fetch || { echo "local copy lacks ${{ github.sha }}, fetching from the forge" >&2; GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_COUNT=0 fetch; }
           git checkout --quiet --force --detach FETCH_HEAD
           git clean --quiet -ffdx
       - name: flake-check
