@@ -1,407 +1,273 @@
 # nixboot
 
-**One declarative boot subsystem per host: the booted kernel/initrd artifact,
-firmware handoff and everything required to reach `switch-root` — with
-physical storage facts, runtime policy and delivery supplied by their own
-specialists.**
+**One declarative boot stance per host: the loader that owns the ESP, its menu
+policy, generation retention, Secure Boot posture, extra UKIs, and a post-boot
+readback that checks the live system actually matches the declaration.**
 
-## What nixboot is
+## What it does
 
-A NixOS module, plus a narrower system-manager backend, that currently
-declares the mechanisms between firmware and `switch-root`: which program
-produces the ESP artifact — `systemd-boot`, `lanzaboote`, or `limine` —
-and every knob of its menu, the declared shape of the ESP itself (for
-assertions and verification — nixboot never partitions, formats, or mounts
-anything), how many past generations stay in the rollback menu, whether the
-loader counts down failed boots, the Secure Boot posture and its
-operator-run enrollment command, and a `nixboot-verify` service that reads
-every one of those knobs back from the live system after boot and reports
-PASS/FAIL/SKIP per knob.
+nixboot is a NixOS module that owns the mechanisms between firmware and
+`switch-root`: which program installs to the ESP (`systemd-boot`, `lanzaboote`,
+`limine`, or `none`), the loader menu knobs that carry across those programs,
+the declared shape of an ESP that already exists, how many generations stay in
+the rollback menu, whether a fresh generation gets a bounded number of boot
+attempts before fallback, the Secure Boot posture and its operator-run
+enrollment command, optional secondary UKIs, and a `nixboot-verify` service
+that reads each managed knob back from the running system.
 
-`limine` is the odd one out on purpose: its Secure Boot model (sign the
-loader once, enroll a hash of the *whole* config) and its fixed,
-non-configurable config search order share no mechanism with the other two
-loaders, so nixboot refuses — rather than silently ignores — the knobs that
-don't carry over (`secureBoot.*`, `bootCounting.tries`, `loader.graceful`,
-`loader.selfHeal`, `loader.consoleMode`). See
-[`modules/nixboot.nix`](modules/nixboot.nix)'s `loader.program` option doc,
-and [CONTRACT.md](CONTRACT.md)'s B18/B19, for the full reasoning.
+It never partitions, formats, or mounts storage; it declares and verifies facts
+about an ESP that another owner created. Kernel selection, disk-layout identity,
+and LUKS/ZFS unlock members stay with their own modules. The one deliberate
+exception is `media.usb.enable`, which is wired independently of
+`nixboot.enable` so a host that owns its own boot chain can reuse only the initrd
+USB modules.
 
-`limine` is also how one disk boots under both BIOS and UEFI without GRUB:
-set `loader.biosDevice = "/dev/sda"` and `loader.biosPartitionIndex = 1`
-(the GPT BIOS boot partition, which the storage owner creates) next to
-`loader.efiVariables = "removable"`. nixboot then installs limine's BIOS
-stage and the removable EFI binary from the same `switch-to-configuration`.
-Both options are limine-only and asserted otherwise.
+A second, narrower backend targets Arch-family hosts managed by
+[system-manager](https://github.com/numtide/system-manager). It declares native
+packages, builds Unified Kernel Images from the installed kernel's `pkgbase`,
+and stages systemd-boot without touching the current firmware entry until an
+operator runs the separate cutover. It does not own a NixOS kernel closure.
 
-`loader.fileChecksums` (`"off"`, `"warn"` or `"enforce"`) pins limine's file
-checksum verification: with `"enforce"` the installer records a BLAKE2b hash for
-every kernel, initrd and wallpaper in `limine.conf` and a mismatch at boot is
-fatal instead of a warning. It guards against a corrupted or half-written ESP,
-not against an attacker who can write it. Also limine-only and asserted
-otherwise; left `null`, nixpkgs' defaults apply.
+## Flake outputs
 
-It exists because a boot setting that is requested and silently refused is
-worse than almost any other kind of misconfiguration: on real hardware the
-only evidence often appears at the *next* boot, by which point the box may
-not come back at all. `nixboot-verify` closes that gap by checking, not
-assuming.
+| Output | Contents |
+|---|---|
+| `nixosModules.default`, `nixosModules.nixboot` | The NixOS module: `modules/nixboot.nix`, `modules/extra-entries.nix`, `modules/image-artifact.nix`, `modules/lanzaboote-retention.nix`. |
+| `systemManagerModules.default`, `systemManagerModules.nixboot` | The system-manager backend: `modules/system-manager-systemd-boot.nix`. |
+| `lib.mkUki`, `lib.mkUkiSigningRequest`, `lib.mkUkiSigner`, `lib.mkSignedUkiVerifier` | Two-phase UKI signing helpers: build, request, sign, verify. |
+| `lib.mkPkiArchiveTools`, `lib.mkTpmSshCredential` | Interactive PKI archive tools and the shared TPM-sealed initrd SSH credential maintainer. |
+| `lib.mkSystemdBootArtifact`, `lib.mkEfiDiskImageVerifier`, `lib.mkEfiDiskImageCheck` | Offline systemd-boot artifact and raw-disk acceptance helpers. |
+| `packages.x86_64-linux.pki-archive-tools` | The packaged PKI archive tools. |
+| `checks.x86_64-linux.*` | Evaluation, build, image, signing, and VM checks; see [Checks](#checks). |
+| `formatter.x86_64-linux` | `nixfmt-rfc-style`. |
 
-For offline cloud and VM disks, `nixboot.imageArtifact` now produces the
-checked UEFI/systemd-boot portion directly from the evaluated NixOS system.
-The separate `lib.mkEfiDiskImageCheck` proves the final raw disk's sector
-interpretation, GPT partition types/filesystems and byte-exact ESP contents
-before upload. Provider adapters supply facts; they do not grow another ESP
-renderer. The manifest keeps the offline disk's mandatory removable-media
-first boot distinct from the live host's later removable/NVRAM policy. See
-[Cloud and VM boot artifacts](docs/cloud-images.md).
+The only flake input is `nixpkgs`, used by `checks` and `packages`. The modules
+take `pkgs` from the consuming evaluation.
 
-It also owns one thing that is deliberately usable **without** taking on any
-of the above: `media.usb.enable` adds the initrd kernel modules a stage-1
-boot needs to find and drive a USB-attached device — a stick — before any
-root filesystem exists. Every other knob in this module lives behind
-`nixboot.enable`; this one is wired independently of it (the same shape
-`extraEntries`'s own unconditionally-exposed build outputs use), so a host
-that already owns its whole boot chain can reuse just this one mechanism.
+## Options
 
-The current implementation is narrower than the target architecture below.
-Its source SCOPE block records that current boundary; it is migration status,
-not a permanent exclusion of kernel/initrd or boot-medium work.
+All paths below are NixOS options under `nixboot.*` unless marked otherwise.
+Types and defaults are taken from the declaring module.
 
-**What remains outside nixboot permanently**, so no knob ever has two
-managers fighting over it:
+### Core
 
-- **Physical storage provisioning and source facts.** nixstorage or an
-  appliance layout creates partitions/filesystems and supplies device,
-  capacity and role facts. nixluks supplies encrypted-member identity,
-  ordering and criticality. nixboot owns their boot-time projection and the
-  constraints required to reach switch-root; it never retypes or destroys
-  the underlying storage.
-- **Source-domain policy.** nixcpu, nixfs, nixgpu and related domains supply
-  architecture, microcode, filesystem and hardware requirements. Which kernel
-  package boots (line, CPU level, LTO, its ZFS pairing, kernel floors) is
-  [nixkernel](https://git.corbet.ch/corbet-nix/nixkernel)'s; nixboot builds and
-  verifies the boot artifact around that kernel and lists nixkernel's fallback
-  entry like any other specialisation. It does not become a second source of
-  CPU, kernel, filesystem or GPU policy.
-- **Power policy.** Sleep/suspend, ASPM, EPP — boot-adjacent, but a second
-  manager on the same kernel-param surface is exactly the failure mode this
-  module's own layering rule forbids.
-- **Post-boot service ordering.** nixboot's job ends at `switch-root`; what
-  systemd does with targets and units afterward belongs to whoever owns that
-  service, not to a boot-stance module.
-- **Delivery.** Scheduling, transport, materialization, slot selection and
-  rotation, activation, rollback, reimage, and outcome reporting belong to
-  nixdeploy. Current nixboot timers and cutover units predate that target
-  boundary and are migration debt, not an invitation to add more rollout
-  policy here.
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `nixboot.enable` | bool | `false` | Enable nixboot's NixOS boot stance. |
+| `nixboot.media.usb.enable` | bool | `false` | Add `usb_storage`, `uas`, `xhci_pci`, and `ehci_pci` to `boot.initrd.availableKernelModules`; independent of `nixboot.enable`. |
 
-lanzaboote is an **optional backend**. Its options (`boot.lanzaboote.*`) are
-defined by the separate [lanzaboote](https://github.com/nix-community/lanzaboote)
-flake's own NixOS module, which nixboot never imports and has no flake input
-for. A host composes that module only when it sets `loader.program =
-"lanzaboote"`; `systemd-boot`, `limine` and `none` hosts need neither the
-module nor the lanzaboote flake in their lock. nixboot defines
-`boot.lanzaboote.*` values only when the consuming evaluation declares those
-options, and `loader.program = "lanzaboote"` without the module fails with an
-assertion that says what to add — see the "OPTIONAL BACKEND" note in
-[`modules/nixboot.nix`](modules/nixboot.nix) and contract item B12.
-`loader.program = "limine"` needs no composition step either:
-`boot.loader.limine` ships inside nixpkgs itself.
+### `nixboot.loader.*`
 
-The full option-by-option contract, including every assertion and warning
-this module ships, lives in [CONTRACT.md](CONTRACT.md).
+Declared in `modules/nixboot-loader.nix`.
 
-The companion [Boot Security And Recovery](docs/security-recovery.md)
-decision record defines the passphrase-only data-unlock invariant, rescue
-boundary, private-key custody, and firmware-recovery procedure for consumers
-of this public module.
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `loader.program` | enum `systemd-boot`, `lanzaboote`, `limine`, `none` | required, no default | Which program owns the ESP. |
+| `loader.timeout` | nullOr unsigned integer | `null` | Seconds the menu waits before booting the default entry; `null` leaves it unmanaged. |
+| `loader.editor` | bool | `false` | Whether the kernel command line can be edited from the boot menu. |
+| `loader.consoleMode` | nullOr enum `"0"`, `"1"`, `"2"`, `"auto"`, `"max"`, `"keep"` | `null` | UEFI menu resolution; systemd-boot/lanzaboote only. |
+| `loader.efiVariables` | enum `write`, `removable` | required, no default | Whether firmware gets an NVRAM entry or the removable-media fallback path is used. |
+| `loader.graceful` | bool | `false` | Treat a bootloader-install failure during switch as a warning; systemd-boot/lanzaboote only. |
+| `loader.selfHeal` | bool | `false` | Install a oneshot that re-runs `bootctl install` every boot; systemd-boot/lanzaboote only. |
+| `loader.biosDevice` | nullOr str | `null` | Whole disk that receives limine's BIOS stage, for a hybrid BIOS+UEFI disk; limine only. |
+| `loader.biosPartitionIndex` | nullOr positive integer | `null` | 1-based GPT index of the BIOS boot partition on `biosDevice`; limine only. |
+| `loader.fileChecksums` | nullOr enum `off`, `warn`, `enforce` | `null` | limine BLAKE2b file-checksum policy; limine only. |
 
-## Target architecture: one schema, class adapters, two roles
+### `nixboot.console.*`
 
-The target is one boot-intent schema shared across the NixOS,
-system-manager, and Home Manager module systems wherever that plane can
-meaningfully participate. "Shared schema" does not mean every plane may
-write firmware:
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `console.primary` | nullOr enum `video`, `serial` | `null` | Which console is last on the kernel command line and therefore `/dev/console`; `null` leaves `console=` entries unmanaged. |
+| `console.serialDevice` | str | `"ttyS0"` | Serial tty used when `console.primary` is managed. |
+| `console.serialBaud` | positive integer | `115200` | Baud rate for `console.serialDevice`. |
 
-- the NixOS backend produces and verifies artifacts for a Nix-built kernel,
-  initrd, loader, and ESP;
-- the system-manager backend produces and verifies equivalent artifacts
-  around the native distro kernel and package manager;
-- Home Manager may consume read-only status or expose user-scoped tooling,
-  but it must never become a second ESP, Secure Boot, or NVRAM actuator.
+### `nixboot.esp.*`
 
-Two independent axes describe a bootable system:
+Declared in `modules/nixboot-esp.nix`. These are assertion and verification
+facts; nixboot never mounts or creates the ESP.
 
-| Axis | Values | Meaning |
-|---|---|---|
-| Device class | `nixarch`, `nixnas`, `nixvps` | The public adapter that translates class capabilities into the common boot schema. It supplies mechanism-specific facts, not a private host's policy. |
-| Boot role | `primary`, `nixrescue` | Whether the artifact is the everyday operating system or a recovery system. The role does not imply a device class. |
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `esp.mountPoint` | str | `"/boot"` | Where the ESP is mounted. |
+| `esp.fromLayout` | nullOr str | `null` | Name of a `nixstorage.layout.images.<name>` whose `esp`-role partition supplies the defaults below. |
+| `esp.byLabel` | nullOr str | the layout's ESP `espLabel`, else `null` | FAT label the filesystem at `esp.mountPoint` must carry. |
+| `esp.capacityMiB` | nullOr positive integer | the layout's ESP `sizeMiB`, else `null` | Declared ESP size, used for headroom warnings. |
+| `esp.foreignPaths` | listOf str | `[]` | Paths on the ESP that belong to another owner and must never be touched or collected. |
 
-A container or other target with no firmware handoff is an explicit
-**no-boot** case, not a `primary` system with a conveniently disabled loader.
-It composes no boot actuator and has no ESP, NVRAM, or Secure Boot contract.
-The current NixOS `loader.program = "none"` remains useful for a guest whose
-configuration still owns an extra artifact, but it is not yet the complete
-cross-plane no-boot model above.
+### `nixboot.generations.*`
 
-The composition layer owns all actual host facts and policy: hostnames,
-addresses, cloud identities, disk identifiers, accounts, keys, endpoints,
-and chosen production values. Public class repos contain only adapters,
-generic defaults that are true for the class, examples, and tests. A class
-adapter may translate a fact; it must not become a second source for it.
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `generations.keep` | positive integer | `8` | Number of normal systems kept bootable. |
+| `generations.capacity.enable` | bool | `false` | Use the capacity-accounted Lanzaboote retention path. |
+| `generations.capacity.generationMiB` | positive integer | `64` | Worst-case ESP budget per retained normal generation. |
+| `generations.capacity.reserveMiB` | positive integer | `64` | Free ESP space that must remain after pre-install collection. |
+| `generations.capacity.fixedMiB` | positive integer | `32` | ESP budget for the primary loader, credentials, and fixed metadata. |
+| `generations.capacity.extraReservedMiB` | unsigned integer | `0` | Additional budget for protected UKIs maintained outside `extraEntries`. |
+| `generations.capacity.lanzabootePackage` | nullOr package | `null` | Exact upstream `lzbt` package; required when capacity retention is enabled. |
 
-The other two ownership boundaries are equally strict:
+### `nixboot.bootCounting.*`
 
-- [nixrescue](https://github.com/corbet-nix/nixrescue-corbet-ch) produces
-  the recovery content and runtime;
-- nixboot produces and verifies the boot artifact around either a `primary`
-  or `nixrescue` payload;
-- [nixdeploy](https://github.com/corbet-nix/nixdeploy-corbet-ch) alone owns
-  delivery: scheduling, transport, materialization, slot rotation and
-  selection, activation, rollback, reimage, and typed outcomes.
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `bootCounting.tries` | nullOr positive integer | `null` | Boots a fresh generation gets before the loader falls back; lanzaboote only. |
 
-This remains the architectural target, not the complete current option
-surface. The NixOS offline-image path has landed the first class-and-role-bearing
-common artifact (`nixboot.imageArtifact.deviceClass` / `.role`) and
-provider-neutral disk gate. Today the
-NixOS backend uses `nixboot.*`, the system-manager backend uses the separate
-`nixboot.systemdBoot.*` tree, no Home Manager module is exported, and no
-complete cross-plane device-class/boot-role schema has landed. Kernel package
-selection lives in nixkernel. Some boot-medium construction still lives in
-class or consumer repos; it moves into the class backends here while its source
-facts stay in the specialist domains. nixboot's current maintainer timers and slot rotation are
-implemented behavior, but delivery responsibility moves to nixdeploy rather
-than remaining a second deployment system.
+### `nixboot.secureBoot.*`
 
-## The system-manager backend
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `secureBoot.enable` | bool | `false` | Sign boot images with operator-owned keys and verify them in firmware. |
+| `secureBoot.pkiBundle` | nullOr str | `null` | Path to the sbctl PKI (PK/KEK/db key and certificate tree). |
+| `secureBoot.keySource` | enum `stable`, `autogenerate` | `"stable"` | Whether keys are supplied durably or minted on first boot. |
+| `secureBoot.opromPolicy` | enum `tpm-eventlog`, `microsoft`, `none` | `"tpm-eventlog"` | Option-ROM allowance passed to `sbctl enroll-keys`. |
+| `secureBoot.enrollTool.enable` | bool | `true` | Install the manual `nixboot-enroll-sb` enrollment command. |
+| `secureBoot.sbctlCompat` | bool | `true` | Write `/etc/sbctl/sbctl.conf` pointing at `secureBoot.pkiBundle`. |
 
-`systemManagerModules.nixboot` (`modules/system-manager-systemd-boot.nix`)
-is a separate backend for a plain Arch/CachyOS host managed by
-[system-manager](https://github.com/numtide/system-manager). It does not
-pretend the host has a NixOS kernel closure: it declares the native
-packages, discovers the installed kernel releases through their `pkgbase`
-files, and builds Type #2 UKIs with `mkinitcpio --uki`.
+### `nixboot.tools.*`
 
-The backend is deliberately staged. Merely enabling it selects packages;
-setting `stage.enable` makes manual stage/verify units available, but never
-starts them. Each manual unit sets system-manager's `restartIfChanged = false`
-explicitly: omitting `wantedBy` alone does not stop a switch from starting a
-changed service. Staging first builds all UKIs under `/var/tmp`, measures the
-additional ESP space they require, and fails without changing the ESP when it
-will not fit. Only then does it install `EFI/systemd/systemd-bootx64.efi`, a
-loader configuration, and NixBoot-prefixed UKIs. It does **not** replace
-`EFI/BOOT/BOOTX64.EFI`, change NVRAM, or enroll Secure Boot keys. That gives
-an operator a physical one-shot firmware test before any cutover. Native
-kernel and firmware package names are published as `archPackages` for the consumer's package
-reconciler rather than installed by a second package manager. The matching microcode package comes
-from NixCPU's read-only boot contract, so the vendor is declared once and NixBoot never carries a
-second Intel/AMD string. After the explicit stage gate is enabled, NixBoot also declares the
-post-transaction pacman hook that rebuilds its UKIs when the native kernel or
-systemd-boot EFI artifact changes.
+Declared in `modules/tool-options.nix` and imported by both backends.
 
-Reclaiming NixBoot's own stale UKIs is a **separate** step from staging, and
-that separation is load-bearing rather than tidiness. Collection derives the
-wanted file set from the declaration (`kernels` → `<prefix>-<id>[-fallback].efi`),
-not from what a build produced, so it needs no `mkinitcpio` run, no staging
-directory, and no free space. It runs before staging's capacity gate and also
-as its own `nixboot-systemd-boot-collect` unit ordered after nothing. The
-alternative — collecting only after a successful stage — deadlocks a full ESP:
-staging cannot write without space, and the space is held by exactly the
-artifacts collection would free. Foreign rescue, vendor, Limine and fallback
-paths remain outside the ownership boundary, and the entry firmware reports as
-`Current Entry` is never collected even if the declaration stopped naming it.
-When the ESP genuinely cannot hold what the host declares, staging refuses with
-the shortfall in MiB and changes nothing; shrinking the declared set (a
-kernel's `fallback = false` is usually the largest single UKI) or growing the
-ESP is the operator's call.
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `tools.sbctl.enable` | bool | `secureBoot.enable` | Put the `sbctl` CLI on PATH. |
+| `tools.sbsigntool.enable` | bool | `secureBoot.enable` | Put `sbsign`/`sbverify` on PATH. |
+| `tools.efitools.enable` | bool | `false` | Put `efitools` (`efi-readvar`) on PATH for NVRAM inspection and backup. |
+| `tools.hwdetect.enable` | bool | `false` | Put `hwdetect` on PATH; selected by the system-manager backend, which is the only backend with the package. |
 
-One unit in this backend is **not** staged and **not** manual, because it only
-reads: `nixboot-booted-kernel-verify` (`bootedKernel.verify.enable`, on by
-default). A native kernel upgrade replaces `/usr/lib/modules/<release>`
-wholesale, and the kernel that is still executing does not notice — modules
-already resident keep working, so the host looks healthy right up until the
-first on-demand module load, which then fails inside whatever subsystem asked
-for it and reports itself, not the kernel, as the cause. This unit runs after
-boot and again after every native kernel transaction (its own pacman hook), and
-answers two questions: does the running release still have a module tree, and
-is that release still the only one its native package installs. The second
-matters even when a module-preserving hook (`kernel-modules-hook`, `mkmm`)
-keeps the first green — that combination is precisely the state nothing else
-reports. A failure is a failed unit plus the full verdict at
-`/run/nixboot/booted-kernel`. It never reboots, installs, or restores anything,
-and it is not a substitute for a module-preserving hook: it reports the
-condition, it does not prevent it.
+### `nixboot.firmware.*`
 
-`plymouth.enable` is the one option in this backend that is not a boot
-mechanism — it is boot cosmetics, and it is a deliberate widening of what this
-repo covers. It is here because a splash needs the kernel command line and the
-initramfs, this backend's own two surfaces, and because plymouth is finished
-before any desktop exists, so nothing on the desktop side can own it. It
-selects the native package and stops there: it does **not** put `splash` on
-`kernelCmdline` (an opaque string, rendered verbatim into every staged UKI) and
-it does **not** add the `plymouth` hook to `/etc/mkinitcpio.conf` (NixBoot never
-writes that file). Both remain the consumer's. Selecting it is still a boot
-decision rather than a package-list line: the package's own `.wants` symlinks
-pull `plymouth-start.service` into `sysinit.target` and the quit units into
-`multi-user.target`, and that unit gates on `plymouth.enable=0`, not on
-`splash`. `quiet splash` without the hook is the trap — no splash, and the
-kernel log gone for exactly the boot that needed it, with no boot-menu escape
-because the command line is baked into the UKI. NixOS hosts use stock
-`boot.plymouth.*` instead. See CONTRACT.md's B28.
+Declared in `modules/firmware-tools.nix` and imported by both backends.
 
-Secure Boot signing is deliberately incomplete until a host supplies an explicit
-root-owned runtime `secureBoot.sbctlConfig` path. NixBoot signs only through that
-configuration; it never receives a private key, invents a default key directory,
-or puts key material in the Nix store. The native `sbctl` package is selected only
-when this signing mode is enabled, so a non-secure host does not acquire sbctl's
-global mkinitcpio hook. A secure stage signs both its separate
-systemd-boot binary and its NixBoot-owned UKIs; it never signs or replaces the
-current fallback path before the separately reviewed cutover.
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `firmware.fwupd.enable` | bool | `false` | Select `fwupd` for UEFI capsule updates. |
+| `firmware.dmidecode.enable` | bool | `false` | Select `dmidecode` for local SMBIOS inventory. |
+| `firmware.packageNames` | listOf str, read-only | derived from the two enables | Selected native package names. |
 
-When a Secure Boot PKI is stored as an encrypted archive, its interactive
-`age` prompt means the **same master passphrase used for disk encryption**.
-It is not a new or rescue-specific password. The ciphertext may be public;
-the master passphrase and plaintext keys may not be committed or supplied to
-unattended CI. See [Boot Security And Recovery](docs/security-recovery.md).
+### `nixboot.extraEntries.<name>.*`
 
-`cutover.enable` is a second, independent manual gate. Its unit first reruns
-the stage verification, then uses `bootctl install` with EFI-variable writes
-enabled to replace the active fallback and create the systemd-boot firmware
-entry. It is never enabled automatically and a source declaration keeps it
-off until the staged loader has completed a physical boot test.
+Declared in `modules/extra-entries.nix` as `attrsOf submodule`; default `{}`.
+Each attribute is one maintained, non-default UKI.
 
-`retireLimine.enable` is the final manual gate for a host migrating away from
-Limine. It is available only with a declared cutover and explicit artifact and
-protection lists. The unit verifies the current boot and first `BootOrder`
-entry are systemd-boot, verifies NixBoot's staged artifacts, hashes every
-protected foreign EFI path, masks the generic native artifact hooks, removes
-the one path-matched Limine NVRAM entry and declared legacy files, then checks
-the protected hashes again. It never deletes a directory recursively.
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `<name>.toplevel` | package | required, no default | `system.build.toplevel`-shaped derivation the entry boots. |
+| `<name>.espFileName` | str | required, no default | Name under `EFI/Linux/`; must end in `.efi` and must not start with `nixos-`. |
+| `<name>.sign.enable` | bool | `false` | Sign the UKI with `sbsign` before placing it. |
+| `<name>.sign.pkiBundle` | nullOr str | `secureBoot.pkiBundle` | PKI bundle whose db key signs this entry. |
+| `<name>.history.keep` | positive integer | `1` | Number of UKIs retained, including the current one. |
+| `<name>.espCapacityMiB` | nullOr positive integer | `null` | Worst-case ESP budget per retained UKI; required when capacity retention is enabled. |
+| `<name>.bootEntry.enable` | bool | `false` | Also register a firmware NVRAM boot entry for this UKI. |
+| `<name>.bootEntry.label` | str | the attribute name | Firmware NVRAM label for that entry. |
 
-```nix
-{
-  # Canonical Forgejo sources; third-party lanzaboote stays on github with follows.
-  inputs.nixboot.url = "git+https://git.corbet.ch/corbet-nix/nixboot-corbet-ch.git?allRefs=1";
-  inputs.nixcpu.url = "git+https://git.corbet.ch/corbet-nix/nixcpu-corbet-ch.git?allRefs=1";
+### `nixboot.verify.*`
 
-  # a system-manager flake's own host config:
-  imports = [
-    inputs.nixcpu.systemManagerModules.packages
-    inputs.nixboot.systemManagerModules.default
-  ];
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `verify.enable` | bool | `true` | Run `nixboot-verify` after boot and log PASS/FAIL/SKIP per managed knob. |
 
-  # Illustrative values only. The private composition supplies the actual
-  # hardware facts, native package choices, and boot policy.
-  nixcpu = {
-    enable = true;
-    arch = "x86_64";
-    vendor = "intel";
-    execution = "bare-metal";
-    cores = 4;
-    threads = 8;
-    capabilities.microcode.enable = true;
-  };
+### `nixboot.imageArtifact.*`
 
-  nixboot.systemdBoot = {
-    enable = true;
-    kernels = [{
-      package = "linux";
-      packageBase = "linux";
-      headersPackage = "linux-headers";
-      id = "main";
-    }];
-    kernelCmdline = "rd.luks.name=example=cryptroot root=/dev/mapper/cryptroot rw";
-    stage.enable = true; # units are manual; this does not change firmware state
-  };
-}
-```
+Declared in `modules/image-artifact.nix`; produces
+`system.build.nixbootBootArtifact` and
+`system.build.nixbootBootArtifactManifest`.
 
-See [CONTRACT.md](CONTRACT.md)'s B20 for the full reasoning, and
-`checks/system-manager.nix` for its eval-test suite (the same
-`lib.evalModules`-stub technique
-[nixarch](https://github.com/corbet-nix/nixarch-corbet-ch)'s own checks
-use for its system-manager modules).
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `imageArtifact.enable` | bool | `false` | Produce the checked offline UEFI/systemd-boot artifact. |
+| `imageArtifact.deviceClass` | enum `nixarch`, `nixnas`, `nixvps` | required, no default | Generic device class carried by the artifact. |
+| `imageArtifact.name` | str matching `^[A-Za-z0-9][A-Za-z0-9._-]*$` | `"${deviceClass}-${role}"` | Stable public artifact name. |
+| `imageArtifact.role` | enum `primary`, `nixrescue` | `"primary"` | Boot role of the artifact. |
+| `imageArtifact.title` | str | `config.system.nixos.distroName` | systemd-boot entry title. |
+| `imageArtifact.version` | str | `"Generation 1 <distroName> <label> (Linux <version>)"` | Version shown by systemd-boot. |
+| `imageArtifact.entryId` | str matching `^[A-Za-z0-9][A-Za-z0-9._-]*$` | `"nixos-generation-1"` or `"nixrescue-generation-1"` | Type-1 BLS entry basename. |
+| `imageArtifact.sortKey` | str matching `^[A-Za-z0-9][A-Za-z0-9._-]*$` | `"nixos"` or `"nixrescue"` | systemd-boot sort key for the initial entry. |
 
-## Status
+Enabling the artifact asserts `nixboot.enable`, `loader.program = "systemd-boot"`,
+and `loader.selfHeal = true` (the module defaults the latter to `true`).
 
-Pre-alpha. The NixOS and system-manager backends, their assertions, and their
-eval/build checks exist today. OVMF now proves the signed-UKI Secure Boot
-handoff and swtpm proves the TPM-gated SSH identity lifecycle; physical
-firmware and TPM quirks still require physical-host verification.
+### `nixboot.imageArtifact.disk.*`
 
-Two pieces that an earlier revision of this file called out as deliberately
-deferred are now implemented: `extraEntries.*`
-(the `ukify`+`sbsign`+place+rotate pipeline for a durable rescue/BMC boot
-entry — [`modules/extra-entries.nix`](modules/extra-entries.nix)), and
-`remoteUnlock.*` (headless in-initrd SSH with a fail-closed TPM2-sealed
-host identity — see `secureBoot.pkiBundle`/`keySource` and
-`remoteUnlock.*` in [`modules/nixboot.nix`](modules/nixboot.nix), and
-[CONTRACT.md](CONTRACT.md)'s B21–B24). What genuinely remains outside this
-module, stated as a ceiling rather than an oversight: the initrd-time
-LUKS/ZFS **unlock-member** surface belongs to whichever disk-layout module
-declares those members — [nixluks](https://github.com/corbet-nix/nixluks-corbet-ch)'s
-own `volumes.<name>.initrdUnlock.*`, not nixboot, which has no member list
-of its own to attach that mechanism to (see the "CROSS-MODULE COUPLING"
-comment on `remoteUnlock`'s common initrd-network block); and the initrd
-**console keymap** is a known requirement but is not yet implemented in this
-repo.
+Declared in `modules/image-disk.nix`; requires `imageArtifact.enable`.
 
-The former `remoteUnlock.sealHostKey`, `remoteUnlock.hostKeyPath`, and
-`remoteUnlock.tpm2.enable` compatibility paths are intentionally gone.
-`remoteUnlock.enable = true` now means exactly one thing: use a TPM-sealed
-SSH identity under operator Secure Boot. Device classes without a TPM leave
-remote unlock disabled and use their local, serial, or BMC console.
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `disk.enable` | bool | `false` | Bake a complete systemd-repart disk image. |
+| `disk.imageName` | str | `config.networking.hostName` | Base filename of the output image. |
+| `disk.format` | enum `raw`, `raw.zst` | `"raw"` | Output image format. |
+| `disk.compressionAlgorithm` | enum `zstd`, `xz`, `zstd-seekable` | `"zstd"` | Compression used when `format = "raw.zst"`. |
+| `disk.sectorSize` | positive integer | `512` | Sector size of the disk image in bytes. |
+| `disk.imageSize` | nullOr strMatching | `null` | Total image size (a byte count with an optional K/M/G/T/P suffix, or `auto`); `null` leaves `image.repart.imageSize` at its own default. |
+| `disk.espSize` | str | `"512M"` | Fixed ESP partition size. |
+| `disk.rootSize` | str | `"2G"` | Minimum root partition size at bake time. |
 
-The offline NixOS artifact now carries an explicit device class and boot role.
-The complete cross-plane schema described above is not implemented yet.
-Existing class integrations therefore remain adapters over
-the current backend-specific option trees. New documentation and code should
-converge toward the common schema and the nixdeploy delivery boundary rather
-than add another mirrored boot or rollout surface.
+### system-manager backend: `nixboot.systemdBoot.*`
+
+Declared in `modules/system-manager-systemd-boot.nix`,
+`modules/system-manager-loader.nix`, and `modules/system-manager-cutover.nix`.
+The same `nixboot.tools.*` and `nixboot.firmware.*` options above are also
+available on this plane.
+
+| Option | Type | Default | Purpose |
+|---|---|---|---|
+| `systemdBoot.enable` | bool | `false` | Enable the staged native systemd-boot and UKI backend. |
+| `systemdBoot.esp.mountPoint` | str | `"/boot"` | Mounted FAT ESP; never created or mounted here. |
+| `systemdBoot.firmwarePackage` | str | `"linux-firmware"` | Native firmware package kept with the kernel set. |
+| `systemdBoot.archPackages` | listOf str, read-only | derived | Native packages selected for a host-provided Arch reconciler. |
+| `systemdBoot.bootedKernel.hookText` | str, read-only | generated | Text of the generated pacman hook, exposed for checks. |
+| `systemdBoot.kernels` | listOf submodule | `[]` | Native kernels staged as UKIs. |
+| `systemdBoot.kernels.*.package` | str | required, no default | Native pacman kernel package. |
+| `systemdBoot.kernels.*.packageBase` | str | required, no default | Expected `pkgbase` content for this kernel. |
+| `systemdBoot.kernels.*.headersPackage` | nullOr str | `null` | Native headers package for external modules. |
+| `systemdBoot.kernels.*.id` | str matching `[a-z0-9-]+` | required, no default | Stable UKI filename suffix. |
+| `systemdBoot.kernels.*.fallback` | bool | `true` | Also build a fallback UKI without `autodetect`. |
+| `systemdBoot.kernelCmdline` | nullOr lines | `null` | Exact command line embedded in every staged UKI. |
+| `systemdBoot.plymouth.enable` | bool | `false` | Select the `plymouth` package; does not add `splash` or the mkinitcpio hook. |
+| `systemdBoot.uki.prefix` | str matching `[a-z0-9-]+` | `"nixboot"` | Filename prefix owned by NixBoot under `EFI/Linux`. |
+| `systemdBoot.loader.default` | str | `"@saved"` | Default loader entry. |
+| `systemdBoot.loader.timeout` | unsigned integer | `3` | Loader menu timeout. |
+| `systemdBoot.loader.editor` | bool | `false` | Whether the loader menu allows editing. |
+| `systemdBoot.secureBoot.enable` | bool | `false` | Sign staged UKIs with a host-provisioned sbctl key. |
+| `systemdBoot.secureBoot.sbctlConfig` | nullOr str | `null` | Root-owned runtime sbctl configuration path. |
+| `systemdBoot.bootedKernel.verify.enable` | bool | `true` | Run `nixboot-booted-kernel-verify` after boot and after kernel transactions. |
+| `systemdBoot.stage.enable` | bool | `false` | Render the manual stage and verify units. |
+| `systemdBoot.cutover.enable` | bool | `false` | Render the manual final cutover unit. |
+| `systemdBoot.cutover.efiBootOptionDescription` | str | `"NixBoot systemd-boot"` | Firmware boot-option description used at cutover. |
+| `systemdBoot.retireLimine.enable` | bool | `false` | Render the manual Limine-retirement unit. |
+| `systemdBoot.retireLimine.packages` | listOf str | `[ "limine" "limine-mkinitcpio-hook" ]` | Native packages removed after a proven cutover. |
+| `systemdBoot.retireLimine.legacyArtifacts` | listOf str | `[]` | Exact legacy Limine files to remove. |
+| `systemdBoot.retireLimine.legacyEmptyDirectories` | listOf str | `[]` | Legacy directories removed only when empty. |
+| `systemdBoot.retireLimine.protectedPaths` | listOf str | `[]` | Non-NixBoot EFI paths whose SHA-256 file set must stay unchanged. |
 
 ## Usage
 
+### NixOS
+
 ```nix
 {
-  # Canonical Forgejo source; third-party lanzaboote stays on github with follows.
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
   inputs.nixboot.url = "git+https://git.corbet.ch/corbet-nix/nixboot-corbet-ch.git?allRefs=1";
-  # Only a host that sets loader.program = "lanzaboote" needs the lanzaboote
-  # input and its module composed in (nixboot asserts it) — hosts on
-  # systemd-boot, limine or none omit both. See "What nixboot is" above.
-  inputs.lanzaboote.url = "github:nix-community/lanzaboote";
-  inputs.lanzaboote.inputs.nixpkgs.follows = "nixpkgs";
 
-  outputs = { self, nixpkgs, nixboot, lanzaboote, ... }: {
-    nixosConfigurations.myhost = nixpkgs.lib.nixosSystem {
+  outputs = { self, nixpkgs, nixboot, ... }: {
+    nixosConfigurations.host-a = nixpkgs.lib.nixosSystem {
       system = "x86_64-linux";
       modules = [
         nixboot.nixosModules.default
-        lanzaboote.nixosModules.lanzaboote
-
         {
-          # Illustrative values only. Real host policy belongs in the private
-          # composition that imports this public mechanism.
           nixboot = {
             enable = true;
-            # "lanzaboote" is why this host composes the lanzaboote module above;
-            # a "systemd-boot", "limine" or "none" host leaves both lines out.
-            loader.program = "lanzaboote";
-            loader.efiVariables = "write"; # this host owns real NVRAM
-            loader.timeout = 10;
+            loader.program = "systemd-boot";
+            loader.efiVariables = "write";
+            loader.timeout = 5;
 
-            esp.mountPoint = "/boot";
-            esp.byLabel = "ESP";
-            esp.capacityMiB = 1024;
-
-            generations = {
-              keep = 4; # booted generation plus three newest alternatives
-              capacity = {
-                enable = true; # small Lanzaboote ESP
-                # `lzbt` comes from the exact Lanzaboote input this host imports.
-                lanzabootePackage = inputs.lanzaboote.packages.${pkgs.stdenv.hostPlatform.system}.lzbt;
-              };
+            esp = {
+              mountPoint = "/boot";
+              byLabel = "ESP";
+              capacityMiB = 1024;
             };
+
+            generations.keep = 4;
+            verify.enable = true;
           };
         }
       ];
@@ -410,60 +276,155 @@ than add another mirrored boot or rollout surface.
 }
 ```
 
-A host that also needs Secure Boot turns on
-`secureBoot.enable = true` (which requires `loader.program = "lanzaboote"`) and points `secureBoot.pkiBundle`
-at a durable key location — nixboot asserts that combination is complete
-before it will evaluate. See [CONTRACT.md](CONTRACT.md) for every option and
-the assertions/warnings that keep them from silently disagreeing with each
-other.
-
-A host that owns its own boot chain already (so `nixboot.enable` stays
-`false`) can still reuse just the removable-media mechanism:
+A host that selects `loader.program = "lanzaboote"` must also add the separate
+lanzaboote flake's module; nixboot does not import it and has no input for it.
+nixboot writes `boot.lanzaboote.*` only when the consuming evaluation declares
+those options, and an assertion names the missing module otherwise.
 
 ```nix
 {
-  nixboot.media.usb.enable = true; # find + drive a USB stick in the initrd
-  # ... this host's own loader.program / secureBoot / etc. wiring, unchanged.
+  inputs.nixboot.url = "git+https://git.corbet.ch/corbet-nix/nixboot-corbet-ch.git?allRefs=1";
+  inputs.lanzaboote.url = "github:nix-community/lanzaboote";
+  inputs.lanzaboote.inputs.nixpkgs.follows = "nixpkgs";
+
+  outputs = { self, nixpkgs, nixboot, lanzaboote, ... }:
+    let system = "x86_64-linux"; in {
+      nixosConfigurations.host-a = nixpkgs.lib.nixosSystem {
+        inherit system;
+        modules = [
+          nixboot.nixosModules.default
+          lanzaboote.nixosModules.lanzaboote
+          {
+            nixboot = {
+              enable = true;
+              loader.program = "lanzaboote";
+              loader.efiVariables = "write";
+
+              secureBoot = {
+                enable = true;
+                pkiBundle = "/var/lib/sbctl";
+                keySource = "stable";
+              };
+
+              generations = {
+                keep = 4;
+                capacity = {
+                  enable = true;
+                  lanzabootePackage = lanzaboote.packages.${system}.lzbt;
+                };
+              };
+            };
+          }
+        ];
+      };
+    };
 }
 ```
 
-The physical device and layout facts — device identity, capacity and
-partition geometry — stay with nixstorage or the host's disk-layout owner.
-nixboot owns the stick's boot role, the boot-medium constraints derived from
-those facts, and the boot artifact placed on it. Writing or rotating that
-artifact is delivery and therefore belongs to nixdeploy.
+`systemd-boot`, `limine`, and `none` hosts need neither the lanzaboote input nor
+its module. A host that keeps `nixboot.enable = false` can still set
+`nixboot.media.usb.enable = true` to add only the initrd USB modules.
+
+### system-manager
+
+```nix
+{
+  imports = [ inputs.nixboot.systemManagerModules.default ];
+
+  nixboot.systemdBoot = {
+    enable = true;
+    kernels = [
+      {
+        package = "linux";
+        packageBase = "linux";
+        headersPackage = "linux-headers";
+        id = "main";
+      }
+    ];
+    kernelCmdline = "root=/dev/mapper/root rw";
+    stage.enable = true; # renders manual units; does not change firmware state
+  };
+}
+```
+
+The backend asserts that `config.nixcpu.packages.bootMicrocode.archPackage` is
+non-null, so the host must also compose a NixCPU declaration that selects early
+microcode. It reads that value; it does not install the microcode package
+itself.
+
+## Integration with sibling nix* repos
+
+- **Flake inputs.** The only input is `nixpkgs`. No family repo is a flake
+  input.
+- **Optional external module.** `lanzaboote` is composed by the consumer, never
+  by nixboot, and only for `loader.program = "lanzaboote"`. `limine` ships in
+  nixpkgs and needs no composition.
+- **Defensive option reads.** The NixOS ESP defaults read
+  `config.nixstorage.layout.images` only when `esp.fromLayout` names an image;
+  the system-manager backend reads `config.nixcpu.packages.bootMicrocode.archPackage`.
+  Neither repo is imported, so both reads are inert when those modules are
+  absent.
+- **Consumers.** `nixnas`, `nixrescue`, and `nixvps` list this repository as a
+  flake input. nixboot supplies the boot artifact; it does not own recovery
+  content, host composition, or delivery scheduling.
+
+## Checks
+
+Each attribute under `checks.x86_64-linux` verifies one of the following.
+
+| Check | What it verifies |
+|---|---|
+| `eval-tests` | Runs the NixOS eval suite in `checks/check-*.nix` through `checks/default.nix`; fails if any expected assertion, warning, default, rendered unit, or script fragment is absent. |
+| `image-artifact-nixos-system` | Builds `system.build.nixbootBootArtifact` from a real evaluated NixOS kernel, initrd, and toplevel. |
+| `register-boot-entry-idempotency` | Runs the NVRAM registrar against a fake ESP and proves create, no-op, and stale-entry replacement. |
+| `extra-entry-maintainer-builds` | Builds every `extraEntries` maintainer; `writeShellApplication` runs shellcheck at build time. |
+| `lanzaboote-retention-installs` | Runs the capacity-retention wrapper against stubbed `bootctl`/`findmnt`/`lsblk`, a scratch ESP, and scratch profiles; proves the booted entry is retained. |
+| `lanzaboote-retention-refuses` | Same harness; proves refusal on an ambiguous or mismatched ESP and on a missing write reserve. |
+| `system-manager-eval-tests` | Runs the system-manager eval suite in `checks/check-system-manager-*.nix`. |
+| `image-artifact-contract` | Library-level artifact checks: manifest schema, device class, role, handoff, loader paths, payload fields, and rejection of an invalid `init`, device class, or materializer. |
+| `efi-disk-image`, `efi-disk-image-ext4` | Builds raw disk images and runs the verifier: GPT partition types, filesystems, sector size, and byte-exact ESP contents. |
+| `efi-disk-image-refusals` | Accepts transport compression, then proves refusal of a materializer with no output, a partition under the wrong GPT type, and a changed ESP byte. |
+| `image-disk` | Builds a systemd-repart image from the real NixOS system and checks partitions, ESP contents, Nix store state, and the store-registration unit. |
+| `pki-archive-tools` | Contract test for the PKI encrypt, decrypt, and sign tools. |
+| `tpm-ssh-credential-maintainer` | The shared TPM-sealed initrd SSH credential maintainer package. |
+| `tpm-ssh-credential-vm` | QEMU VM with a virtual TPM: seals an identity, proves an unchanged PCR keeps it, proves a PCR change invalidates it, and proves one reseal restores it. |
+| `two-phase-uki-signing` | Builds a UKI, produces a signing request, signs and verifies it with a synthetic PKI, and rejects a wrong db certificate or bytes changed after signing. |
+| `secure-boot-uki-vm` | QEMU with OVMF and an enrolled custom key boots a signed UKI under firmware-enforced Secure Boot and confirms the embedded `init=` reached the command line. |
+
+How they are run:
+
+```sh
+# native checks, the default per-push selection
+nix flake check
+
+# one check on its own
+nix build .#checks.x86_64-linux.eval-tests
+
+# multi-architecture evaluation and all system checks (heavy)
+nix flake check --all-systems --keep-going --print-build-logs
+```
+
+CI selects checks through `.ci/ccid.toml`: the `verify` job runs the `native` and
+`list` selectors, and the manual `heavy` job runs `all-systems`. The adapters
+under `.forgejo/workflows/` invoke the shared pinned runner; `flake-check.yml`
+runs `nix flake check --all-systems --keep-going --print-build-logs`.
 
 ## Repository layout
 
 | Path | Purpose |
 |---|---|
-| `flake.nix` | Flake entry point: `nixosModules.nixboot` / `.default`, `systemManagerModules.nixboot` / `.default`. |
-| `modules/nixboot.nix` | The NixOS module itself. |
-| `modules/extra-entries.nix` | `nixboot.extraEntries.*` — second, non-default UKIs on the same ESP (NixOS only). |
-| `modules/image-artifact.nix` | Checked offline UEFI/systemd-boot artifact derived from the evaluated NixOS system. |
-| `modules/system-manager-systemd-boot.nix` | Staged native systemd-boot and UKI backend for system-manager hosts. |
-| `lib/mk-efi-disk-image-{verifier,check}.nix` | Provider-neutral final raw-disk acceptance gate. |
-| `lib/mk-uki-{signing-request,signer}.nix` / `lib/mk-signed-uki-verifier.nix` | Secret-safe two-phase UKI signing: reproducible request, runtime signature, independent verification. |
-| `lib/mk-pki-archive-tools.nix` | Interactive passphrase encryption/decryption for a Secure Boot PKI ciphertext that may live in a public Git repository. |
-| `lib/register-boot-entry.nix` | The idempotent/self-healing NVRAM registrar, shared by both backends. |
-| `docs/` | Reader-facing option-surface walkthrough and FAQ. |
-| `CONTRACT.md` | The option surface as a fixed behavioral contract. |
-| `checks/default.nix` | Eval-time tests for the NixOS module (+ one build-level idempotency proof). |
-| `checks/system-manager.nix` | Eval-time tests for the system-manager backend. |
-| `experiments/` | Runnable trials with recorded results — see [`experiments/README.md`](experiments/README.md). |
-| `studies/` | Written investigations that motivate design decisions — see [`studies/README.md`](studies/README.md). |
-
-## Related projects
-
-Part of the same small, independently usable module family:
-[nixarch](https://github.com/corbet-nix/nixarch-corbet-ch),
-[nixnas](https://github.com/corbet-nix/nixnas),
-[nixvps](https://github.com/corbet-nix/nixvps-corbet-ch),
-[nixrescue](https://github.com/corbet-nix/nixrescue-corbet-ch), and
-[nixdeploy](https://github.com/corbet-nix/nixdeploy-corbet-ch) meet at the
-class, role, and delivery boundaries above. [nixram](https://github.com/corbet-nix/nixram-corbet-ch)
-and [nixgpu](https://github.com/corbet-nix/nixgpu-corbet-ch) remain
-separate subsystems; boot does not absorb their policy.
+| `flake.nix` | Flake entry point: modules, `lib`, `packages`, `checks`, `formatter`. |
+| `modules/nixboot.nix` | NixOS entry module; imports the other option modules and holds the shared assertions and warnings. |
+| `modules/nixboot-loader.nix`, `modules/nixboot-esp.nix`, `modules/nixboot-secure.nix`, `modules/nixboot-remote.nix`, `modules/nixboot-verify.nix` | NixOS option groups for loader, ESP/generations, Secure Boot/tools, remote unlock, and verification. |
+| `modules/extra-entries.nix` | `nixboot.extraEntries.*`: secondary UKIs, history, and optional NVRAM registration. |
+| `modules/image-artifact.nix`, `modules/image-disk.nix`, `modules/image-store-registration.nix` | Checked offline artifact and complete systemd-repart disk. |
+| `modules/lanzaboote-retention.nix` | Capacity-accounted `lzbt` wrapper. |
+| `modules/firmware-tools.nix`, `modules/tool-options.nix` | Shared `nixboot.firmware.*` and `nixboot.tools.*` options. |
+| `modules/system-manager-systemd-boot.nix`, `modules/system-manager-loader.nix`, `modules/system-manager-cutover.nix` | The staged native systemd-boot/UKI backend. |
+| `lib/` | Builders for UKIs, signing, PKI archives, TPM credentials, offline artifacts, the NVRAM registrar, retention, verification scripts, and shared boot facts. |
+| `checks/` | Eval, build, image, signing, retention, and VM checks. |
+| `docs/` | Reader-facing walkthrough, cloud-image notes, security and recovery notes, and FAQ. |
+| `CONTRACT.md` | The option surface as a behavioral contract. |
 
 ## Licence
 
