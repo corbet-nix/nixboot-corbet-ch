@@ -115,7 +115,7 @@ in
 
         # VERIFY, don't just hope: re-read SetupMode after enrollment and say what firmware
         # actually reports, rather than a static "you're done" regardless of outcome. Ported
-        # from the nixnas appliance's own tool (field-proven 2026-07-04 caveat): many boards
+        # from the nixnas appliance's own tool (a field-proven caveat): many boards
         # keep REPORTING SetupMode=1 until the NEXT reboot even after a successful enrollment
         # -- the efivar is latched. That is a note, not a failure; sbctl's own exit status
         # above already aborted this script on a real failure.

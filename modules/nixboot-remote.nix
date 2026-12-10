@@ -185,8 +185,7 @@ in
           # and reachable the whole time. nixnas's fix lives entirely in its
           # own disk-layout module, one `x-systemd.device-timeout=0` on the
           # crypttab entry and one on the neededForBoot mount's fileSystems
-          # options (nixnas/modules/boot/disk.nix:40-79, field-proven incident
-          # dated 2026-07-04) -- NOT ported here, because nixboot has no LUKS
+          # options (nixnas/modules/boot/disk.nix:40-79, field-proven incident) -- NOT ported here, because nixboot has no LUKS
           # member list to attach it to. Whoever composes remoteUnlock.enable
           # = true alongside their own initrd LUKS config on THIS flake must
           # carry that same fix themselves, or remote-unlock's entire "wait

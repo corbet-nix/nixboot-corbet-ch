@@ -19,7 +19,7 @@
 )
 
 # --- nixboot-verify's OWN unit `path` must actually carry what its script resolves by bare
-# name (2026-08-01 incident: findmnt was never on it, so Check 2 could not PASS on ANY
+# name (an earlier version had no findmnt on it, so Check 2 could not PASS on ANY
 # consumer, ever -- it left zero trace anywhere, discovered only by hand on a live host).
 # Reading `.systemd.services.nixboot-verify.path` back is a pure eval-time check (the SAME
 # option NixOS actually renders Environment=PATH= from), so this catches the exact class of

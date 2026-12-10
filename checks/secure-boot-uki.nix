@@ -17,7 +17,7 @@ pkgs.testers.nixosTest {
   nodes.machine = {
     virtualisation.useBootLoader = true;
     virtualisation.useEFIBoot = true;
-    # OVMF now always supports Secure Boot (nixpkgs 2026-10-06); the removed
+    # OVMF now always supports Secure Boot (current nixpkgs); the removed
     # `virtualisation.useSecureBoot` option is the default, not an opt-in.
     boot.loader.systemd-boot.enable = true;
     boot.loader.systemd-boot.editor = false;

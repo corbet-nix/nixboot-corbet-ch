@@ -79,7 +79,7 @@ in
               Type = "oneshot";
               RemainAfterExit = true;
             };
-            # `path`, not left to systemd's own per-unit default -- MEASURED live 2026-08-01 on a
+            # `path`, not left to systemd's own per-unit default -- MEASURED live on a
             # real deployment: a plain `script = ...` service gets NixOS's baseline unit PATH
             # (coreutils/findutils/gnugrep/gnused/systemd only, confirmed via `systemctl cat`),
             # which does not include util-linux at all. Check 2 below shells out to a bare
