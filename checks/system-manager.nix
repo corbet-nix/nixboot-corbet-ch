@@ -49,7 +49,8 @@ let
   failed = builtins.filter (result: !result.ok) results;
   report = lib.concatMapStringsSep "\n" (result: "  - ${result.name}: ${result.detail}") failed;
 in
-{
+(import ./stage-native-tree-runtime.nix { inherit pkgs; })
+// {
   system-manager-eval-tests =
     if failed != [ ] then
       throw "nixboot system-manager eval-tests failed:\n${report}"

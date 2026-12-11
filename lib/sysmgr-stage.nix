@@ -148,6 +148,43 @@ let
     }
   '';
 
+  # The module tree the installed native package owns for one pkgbase: prints its path, or says why
+  # there is no single answer and returns 1.
+  #
+  # A module-preserving pacman hook (Arch `kernel-modules-hook`) keeps the RUNNING kernel's tree
+  # across an update, so for a short while two trees carry the same pkgbase: the new one the package
+  # owns, and the old one a hook restored. Only the first is what a UKI must be built from, and
+  # pacman is the one authority on which that is -- the restored tree is in no package's file list.
+  # "Exactly one" stays the rule, over the OWNED trees: none or several still refuse, because
+  # building a UKI from a guess is worse than building none.
+  #
+  # `modulesDir` and `pacman` are parameters only so the runtime check can point the very same text
+  # at a scratch directory and a stand-in; the units always render the native defaults.
+  nativeKernelTreeFunction =
+    {
+      modulesDir ? "/usr/lib/modules",
+      pacman ? "/usr/bin/pacman",
+    }:
+    ''
+      native_kernel_tree() {
+        local package_base="$1" module_dir
+        local -a matches=()
+
+        for module_dir in ${modulesDir}/*; do
+          [ -f "$module_dir/pkgbase" ] || continue
+          [ "$(<"$module_dir/pkgbase")" = "$package_base" ] || continue
+          ${pacman} -Qqo "$module_dir/pkgbase" > /dev/null 2>&1 || continue
+          matches+=("$module_dir")
+        done
+
+        if [ "''${#matches[@]}" -ne 1 ]; then
+          echo "nixboot: expected exactly one pacman-owned kernel tree for pkgbase $package_base; found ''${#matches[@]}." >&2
+          return 1
+        fi
+        printf '%s\n' "''${matches[0]}"
+      }
+    '';
+
   stageScript = ''
     set -euo pipefail
 
@@ -177,7 +214,7 @@ let
       if cfg.secureBoot.sbctlConfig == null then "''" else lib.escapeShellArg cfg.secureBoot.sbctlConfig
     }
 
-    required_commands=(/usr/bin/basename /usr/bin/df /usr/bin/du /usr/bin/findmnt /usr/bin/install /usr/bin/mkinitcpio /usr/bin/mktemp /usr/bin/rm /usr/bin/sed /usr/bin/stat)
+    required_commands=(/usr/bin/basename /usr/bin/df /usr/bin/du /usr/bin/findmnt /usr/bin/install /usr/bin/mkinitcpio /usr/bin/mktemp /usr/bin/pacman /usr/bin/rm /usr/bin/sed /usr/bin/stat)
     [ "$secure_boot" != yes ] || required_commands+=(/usr/bin/sbctl)
     for command in "''${required_commands[@]}"; do
       [ -x "$command" ] || {
@@ -209,23 +246,14 @@ let
     # shortfall. Collection is never a precondition for staging, only an aid to it.
     collect_stale_ukis
 
+    ${nativeKernelTreeFunction { }}
+
     build_uki() {
       local package_base="$1" id="$2" fallback="$3"
-      local module_dir pkgbase release output
-      local -a matches=()
+      local module_dir release output
 
-      for module_dir in /usr/lib/modules/*; do
-        [ -f "$module_dir/pkgbase" ] || continue
-        pkgbase="$(<"$module_dir/pkgbase")"
-        [ "$pkgbase" = "$package_base" ] && matches+=("$module_dir")
-      done
-
-      if [ "''${#matches[@]}" -ne 1 ]; then
-        echo "nixboot: expected exactly one installed kernel for pkgbase $package_base; found ''${#matches[@]}." >&2
-        exit 1
-      fi
-
-      release="$(/usr/bin/basename "''${matches[0]}")"
+      module_dir="$(native_kernel_tree "$package_base")" || exit 1
+      release="$(/usr/bin/basename "$module_dir")"
       output="$staging_dir/$prefix-$id.efi"
       /usr/bin/mkinitcpio --kernel "$release" --uki "$output" --cmdline ${cmdlineFile}
 
@@ -306,6 +334,7 @@ in
     desiredUkiNames
     collectFunction
     collectScript
+    nativeKernelTreeFunction
     stageScript
     ;
 }
