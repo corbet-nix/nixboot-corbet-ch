@@ -19,7 +19,7 @@ mode = "list"
 kind = "nix"
 mode = "all-systems"
 
-# Pre-existing nix checks above preserved verbatim; Crow job wiring appended below.
+# Pre-existing nix checks above preserved verbatim; job wiring appended below.
 
 [render]
 render_schema = 2

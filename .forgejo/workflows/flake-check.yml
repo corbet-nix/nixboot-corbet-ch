@@ -1,5 +1,4 @@
-# The Crow pipeline .crow/ci.yaml of this repository (trusted pushes: `nix flake check --all-systems`), ported to Forgejo Actions. Same command, same triggers
-# (pushes to main and manual); runs on the trusted runner. --all-systems is intentional: a plain flake check can report success after omitting checks that are incompatible with
+# Runs `nix flake check --all-systems` on trusted pushes to main and manual dispatch; runs on the trusted runner. --all-systems is intentional: a plain flake check can report success after omitting checks that are incompatible with
 # the runner system; --keep-going reports every failing check in one run.
 name: flake-check
 on:
