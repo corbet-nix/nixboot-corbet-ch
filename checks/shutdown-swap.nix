@@ -33,6 +33,13 @@ pkgs.testers.runNixOSTest {
   nodes.plain = common;
   nodes.kept = { imports = [ common ]; nixboot.shutdown.keepSwap = true; };
   skipTypeCheck = true;
+  # compressed swap in memory: its setup unit would reset the device when stopped
+  nodes.zram = {
+    imports = [ shutdownSwapModule ];
+    virtualisation.memorySize = 1024;
+    nixboot.shutdown.keepSwap = true;
+    zramSwap.enable = true;
+  };
   testScript = ''
     import time
 
@@ -84,6 +91,20 @@ pkgs.testers.runNixOSTest {
         print(node.succeed("journalctl -b -1 -o short-monotonic | grep -E 'Deactivat.*swap|swap.*Deactivat|System Reboot|Stopping Swap|hog.service' | tail -8 || true"))
         node.shutdown()
         return took, used // 1024, conflicts.split()
+
+    zram.start(allow_reboot=True)
+    zram.wait_for_unit("multi-user.target")
+    zram.succeed("swapon --show | grep -q zram")
+    while not zram.last_lines.empty():
+        zram.last_lines.get()
+    zram.execute("systemctl reboot --no-block")
+    zram.connected = False
+    reconnect(zram)
+    zram.wait_for_unit("multi-user.target")
+    zram.succeed("swapon --show | grep -q zram")
+    print("ZRAM-LOG", zram.succeed("journalctl -b -1 | grep -E -i 'zram|swap' | tail -15"))
+    print("RESULT zram swap kept, restart and back: PASS")
+    zram.shutdown()
 
     slow, used_plain, c_plain = measure(plain)
     fast, used_kept, c_kept = measure(kept)
