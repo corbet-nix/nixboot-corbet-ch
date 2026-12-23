@@ -131,7 +131,8 @@ A frozen kernel is out of reach: it needs a reset from outside.
 
 The machine's garbage collection must not delete system generations on its own (`--delete-older-than` and
 `--delete-generations` would remove the proven one). If generations are kept from a build-time limit, leave room for
-three: during an unconfirmed boot the booted one is kept besides the two.
+four: two publications inside one trial leave the proven system, the booted one on trial, the current and the incoming
+one. With fewer the loader leaves out the proven system, which has the lowest number.
 
 ### `nixboot.shutdown.keepSwap`
 
