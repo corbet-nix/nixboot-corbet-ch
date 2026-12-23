@@ -31,8 +31,11 @@
             ./modules/extra-entries.nix
             ./modules/image-artifact.nix
             ./modules/lanzaboote-retention.nix
+            ./modules/trial.nix
           ];
         };
+        # The way back for a new system on systemd-boot (nixboot.trial.*), alone.
+        trial = ./modules/trial.nix;
         default = self.nixosModules.nixboot;
       };
 
@@ -110,6 +113,11 @@
           # same systemd-stub credential without baking a device identity into a rescue image.
           tpm-ssh-credential-maintainer = self.lib.mkTpmSshCredential {
             pkgs = pkgsFor system;
+          };
+          boot-trial-vm = import ./checks/boot-trial.nix {
+            pkgs = pkgsFor system;
+            inherit nixpkgs system;
+            trialModule = self.nixosModules.trial;
           };
           tpm-ssh-credential-vm = import ./checks/tpm-ssh-credential.nix {
             pkgs = pkgsFor system;

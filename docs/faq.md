@@ -138,8 +138,8 @@ anywhere. See `modules/extra-entries.nix`'s `sign.enable` option doc.
 
 Because none of the five have a reasonable thing to do under limine, and
 this module's whole reason for existing is refusing to pretend otherwise.
-`secureBoot`/`bootCounting` are built entirely around lanzaboote's
-per-generation UKI signing and stub-side boot counting; limine's own Secure
+`secureBoot` is built entirely around lanzaboote's per-generation UKI signing,
+and limine has no boot counter; limine's own Secure
 Boot model signs the loader binary *once* and enrolls a hash of the
 *entire* config instead — a different trust boundary, not a smaller
 version of the same one. `graceful` and `selfHeal` both hardcode `bootctl`,
@@ -149,7 +149,7 @@ whatever limine placed there, not merely no-op). `consoleMode` writes
 `boot.loader.systemd-boot.consoleMode`, an option limine never reads at
 all. Every one of these is asserted rather than silently ignored — the
 exact "setting requested, quietly not applied" bug class B4 already refuses
-for `bootCounting.tries` on a non-lanzaboote host. See
+for `bootCounting.tries` on a loader without a counter. See
 `loader.program`'s own doc in `modules/nixboot.nix` and CONTRACT.md's
 B18–B19.
 

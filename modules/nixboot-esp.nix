@@ -169,6 +169,14 @@ in
         lib.mkOverride 500 cfg.bootCounting.tries
       );
     })
+    (lib.optionalAttrs (options.boot.loader.systemd-boot ? bootCounting) {
+      boot.loader.systemd-boot.bootCounting =
+        lib.mkIf (cfg.bootCounting.tries != null && cfg.loader.program == "systemd-boot")
+          {
+            enable = true;
+            tries = lib.mkOverride 500 cfg.bootCounting.tries;
+          };
+    })
     {
           # ── secureBoot.pkiBundle / keySource actually reach lanzaboote's own knobs ──
           # THE GAP THIS CLOSES: every OTHER piece of this module that touches Secure Boot keys

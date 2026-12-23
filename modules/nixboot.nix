@@ -246,8 +246,8 @@ in
               message = lzbt.composeMessage;
             }
             {
-              assertion = cfg.bootCounting.tries == null || cfg.loader.program == "lanzaboote";
-              message = "nixboot.bootCounting.tries is set but loader.program != \"lanzaboote\" -- boot counting is a lanzaboote-stub-only mechanism (it is the lanzaboote stub that decrements the +N suffix) and would silently do nothing on any other loader, including limine, which has no such counter at all. Either drop bootCounting.tries or switch loader.program.";
+              assertion = cfg.bootCounting.tries == null || lib.elem cfg.loader.program [ "lanzaboote" "systemd-boot" ];
+              message = "nixboot.bootCounting.tries is set but loader.program = \"${cfg.loader.program}\" has no boot counter, so it would silently do nothing. Boot counting exists on \"systemd-boot\" and \"lanzaboote\" only.";
             }
             {
               # limine's own Secure Boot model (sign the LOADER once, enroll a hash of the whole

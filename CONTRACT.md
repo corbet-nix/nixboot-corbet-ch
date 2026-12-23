@@ -46,7 +46,7 @@ reuse path for any other host (`modules/nixboot.nix:4-15`).
   generations are actually on disk) gets a runtime check in
   `nixboot-verify`, not a comment promising it's fine.
 - **A setting that does nothing is a bug, not a shrug.** Options that could
-  silently produce no effect (`bootCounting.tries` on a non-lanzaboote host,
+  silently produce no effect (`bootCounting.tries` on a loader without a counter,
   `secureBoot.sbctlCompat` with the tool not installed) are asserted or
   warned against explicitly, not left to fail quietly.
 
@@ -110,8 +110,8 @@ Every path listed in `esp.foreignPaths` (a vendor firmware-capsule tree,
 (`modules/nixboot.nix:202-206, 611-619`).
 
 **B4 — Boot counting cannot silently do nothing.**
-`bootCounting.tries` is a lanzaboote-stub-only mechanism. Setting it while
-`loader.program != "lanzaboote"` is an **assertion failure**, not a
+`bootCounting.tries` exists on systemd-boot and lanzaboote only. Setting it
+with any other `loader.program` is an **assertion failure**, not a
 no-op — the exact "setting requested, quietly not applied" bug this module
 exists to prevent (`modules/nixboot.nix:225-239, 373-375`).
 

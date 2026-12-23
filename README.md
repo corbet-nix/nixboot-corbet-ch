@@ -106,11 +106,34 @@ facts; nixboot never mounts or creates the ESP.
 | `generations.capacity.extraReservedMiB` | unsigned integer | `0` | Additional budget for protected UKIs maintained outside `extraEntries`. |
 | `generations.capacity.lanzabootePackage` | nullOr package | `null` | Exact upstream `lzbt` package; required when capacity retention is enabled. |
 
+### `nixboot.trial.*`
+
+The way back from a new system that does not come up, on NixOS with systemd-boot and the systemd initrd
+(`nixosModules.trial`, also part of the default module; it does not need `nixboot.enable`).
+
+Every new system gets one boot. It is kept only when `healthCheck` passes after multi-user.target; otherwise a timer
+(one in the initrd, one in the system) restarts the machine and the loader takes the last system that booted
+successfully. A kernel panic restarts by itself. Only that system and the newest one stay bootable, and no default entry
+stays stored in the firmware. The proven system's entry carries no counter, also when the loader writes it anew, so one
+bad start cannot lose the way back. A frozen kernel is out of reach: it needs a reset from outside.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `trial.enable` | `false` | Switch the above on. |
+| `trial.healthCheck` | `[ ]` (refused) | Command whose exit status 0 confirms a freshly booted system. |
+| `trial.initrdDeadline` | `"10min"` | A system on trial still in the initrd then is restarted. |
+| `trial.systemDeadline` | `"20min"` | A system on trial not confirmed then is restarted. |
+| `trial.panicSeconds` | `30` | The kernel's `panic=`. |
+
+The machine's garbage collection must not delete system generations on its own (`--delete-older-than` and
+`--delete-generations` would remove the proven one). If generations are kept from a build-time limit, leave room for
+three: during an unconfirmed boot the booted one is kept besides the two.
+
 ### `nixboot.bootCounting.*`
 
 | Option | Type | Default | Purpose |
 |---|---|---|---|
-| `bootCounting.tries` | nullOr positive integer | `null` | Boots a fresh generation gets before the loader falls back; lanzaboote only. |
+| `bootCounting.tries` | nullOr positive integer | `null` | Boots a fresh generation gets before the loader falls back; systemd-boot and lanzaboote only. |
 
 ### `nixboot.secureBoot.*`
 
