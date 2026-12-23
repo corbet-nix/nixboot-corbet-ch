@@ -198,9 +198,9 @@ in
       type = lib.types.nullOr lib.types.ints.positive;
       default = 60;
       description = ''
-        systemd.watchdog_sec= on the kernel command line: the service manager, in the initrd too, arms the hardware
-        watchdog where the machine has one, so a hard lockup ends in a reset. It outranks the manager's own setting.
-        null leaves the command line alone.
+        RuntimeWatchdogSec of the service manager, in the initrd too: it arms the hardware watchdog where the machine
+        has one, so a hard lockup ends in a reset. A value the machine sets itself wins. The watchdog of the restart
+        stays as it is. null leaves both alone.
       '';
     };
 
@@ -233,8 +233,11 @@ in
     # A specialisation is a spare entry of the SAME system. Sorted with the others it would be started right after its
     # failed system, before the proven one; a later sort key puts every spare behind every main entry.
     boot.loader.systemd-boot.sortKey = lib.mkIf config.isSpecialisation (lib.mkDefault "nixos-spare");
-    boot.kernelParams = [ "panic=${toString cfg.panicSeconds}" ]
-      ++ lib.optional (cfg.watchdogSeconds != null) "systemd.watchdog_sec=${toString cfg.watchdogSeconds}";
+    boot.kernelParams = [ "panic=${toString cfg.panicSeconds}" ];
+    # not systemd.watchdog_sec= on the command line: it would set the restart and kexec watchdogs to the same value,
+    # and systemd-shutdown pings only while it unmounts. Weaker than a module's own default, stronger than none.
+    systemd.settings.Manager.RuntimeWatchdogSec = lib.mkIf (cfg.watchdogSeconds != null) (lib.mkOverride 1100 "${toString cfg.watchdogSeconds}s");
+    boot.initrd.systemd.settings.Manager.RuntimeWatchdogSec = lib.mkIf (cfg.watchdogSeconds != null) (lib.mkOverride 1100 "${toString cfg.watchdogSeconds}s");
 
     system.preSwitchChecks.nixbootTrialKeep = keepTwo;
 

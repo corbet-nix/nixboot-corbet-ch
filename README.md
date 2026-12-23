@@ -115,16 +115,19 @@ Every new system gets one boot. It is kept only when `healthCheck` passes after 
 (one in the initrd, one in the system) restarts the machine and the loader takes the last system that booted
 successfully. A kernel panic restarts by itself. Only that system and the newest one stay bootable, and no default entry
 stays stored in the firmware. The proven system's entry carries no counter, also when the loader writes it anew, so one
-bad start cannot lose the way back. A frozen kernel is out of reach: it needs a reset from outside.
+bad start cannot lose the way back. While the loader is written that entry has a copy (`proven.conf`), and a
+specialisation is sorted behind every main entry, so a spare of the failed system is not tried before the proven one.
+A frozen kernel is out of reach: it needs a reset from outside.
 
 | Option | Default | Meaning |
 |---|---|---|
 | `trial.enable` | `false` | Switch the above on. |
 | `trial.healthCheck` | `[ ]` (refused) | Command whose exit status 0 confirms a freshly booted system. |
+| `trial.healthRetrySeconds` | `30` | The health check is asked again after this pause, until it passes or the deadline ends it. |
 | `trial.initrdDeadline` | `"10min"` | A system on trial still in the initrd then is restarted. |
 | `trial.systemDeadline` | `"20min"` | A system on trial not confirmed then is restarted. |
 | `trial.panicSeconds` | `30` | The kernel's `panic=`. |
-| `trial.watchdogSeconds` | `60` | `systemd.watchdog_sec=`, for machines with a hardware watchdog; `null` to leave it out. |
+| `trial.watchdogSeconds` | `60` | `RuntimeWatchdogSec` (initrd too), for machines with a hardware watchdog; the machine's own value wins, `null` leaves it out. |
 
 The machine's garbage collection must not delete system generations on its own (`--delete-older-than` and
 `--delete-generations` would remove the proven one). If generations are kept from a build-time limit, leave room for
