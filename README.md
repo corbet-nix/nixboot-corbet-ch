@@ -124,6 +124,7 @@ bad start cannot lose the way back. A frozen kernel is out of reach: it needs a 
 | `trial.initrdDeadline` | `"10min"` | A system on trial still in the initrd then is restarted. |
 | `trial.systemDeadline` | `"20min"` | A system on trial not confirmed then is restarted. |
 | `trial.panicSeconds` | `30` | The kernel's `panic=`. |
+| `trial.watchdogSeconds` | `60` | `systemd.watchdog_sec=`, for machines with a hardware watchdog; `null` to leave it out. |
 
 The machine's garbage collection must not delete system generations on its own (`--delete-older-than` and
 `--delete-generations` would remove the proven one). If generations are kept from a build-time limit, leave room for

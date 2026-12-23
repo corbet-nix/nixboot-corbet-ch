@@ -156,6 +156,16 @@ in
       description = "A system on trial that is not confirmed this long after the kernel started is restarted. Longer than initrdDeadline plus the health check.";
     };
 
+    watchdogSeconds = lib.mkOption {
+      type = lib.types.nullOr lib.types.ints.positive;
+      default = 60;
+      description = ''
+        systemd.watchdog_sec= on the kernel command line: the service manager, in the initrd too, arms the hardware
+        watchdog where the machine has one, so a hard lockup ends in a reset. It outranks the manager's own setting.
+        null leaves the command line alone.
+      '';
+    };
+
     panicSeconds = lib.mkOption {
       type = lib.types.ints.positive;
       default = 30;
@@ -182,7 +192,8 @@ in
       tries = 1;
     };
     boot.loader.systemd-boot.extraInstallCommands = uncountProven;
-    boot.kernelParams = [ "panic=${toString cfg.panicSeconds}" ];
+    boot.kernelParams = [ "panic=${toString cfg.panicSeconds}" ]
+      ++ lib.optional (cfg.watchdogSeconds != null) "systemd.watchdog_sec=${toString cfg.watchdogSeconds}";
 
     system.preSwitchChecks.nixbootTrialKeep = keepTwo;
 
