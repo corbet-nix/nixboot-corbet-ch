@@ -34,6 +34,20 @@ let
     fi
   '';
 
+  # The writer of the loader entries deletes what it no longer wants BEFORE it writes the new entries, and the proven
+  # system's entry is among them whenever its text changes. For that window it gets a copy under a name the writer
+  # does not touch (it removes nixos-*.conf only). With no nixos-* entry left the loader starts the first one there is.
+  spareOfProven = "${esp}/loader/entries/proven.conf";
+  entryOfProven = ''
+    for entry in ${esp}/loader/entries/nixos-*.conf; do
+      [ -e "$entry" ] || continue
+      if ${pkgs.gnugrep}/bin/grep -qE "init=$proven/init( |\$)" "$entry"; then
+        present=$entry
+        break
+      fi
+    done
+  '';
+
   # Runs before the loader is written, so the loader only ever sees the generations kept here.
   keepTwo = ''
     case "$2" in switch | boot) ;; *) exit 0 ;; esac
@@ -75,6 +89,17 @@ let
     done
     nix_env --switch-generation "$(generation_of "$current")"
 
+    present=
+    ${entryOfProven}
+    if [ -n "$present" ]; then
+      ${coreutils}/cp -f "$present" ${spareOfProven}
+      ${coreutils}/sync -f ${esp}/loader/entries
+    else
+      # nothing to hold on to: whatever the loader can start now stays until the writer has given the proven one an entry
+      echo "nixboot-trial: the proven system has no loader entry yet, every generation is kept"
+      exit 0
+    fi
+
     keep=" "
     for system in "$proven" "$booted" "$incoming" "$current"; do
       keep="$keep$(generation_of "$system") "
@@ -103,6 +128,13 @@ let
         fi
       done
       ${coreutils}/sync -f ${esp}/loader/entries
+      # the copy goes only once the proven system has an entry of its own again
+      present=
+      ${entryOfProven}
+      if [ -n "$present" ]; then
+        ${coreutils}/rm -f ${spareOfProven}
+        ${coreutils}/sync -f ${esp}/loader/entries
+      fi
     fi
   '';
 
@@ -138,10 +170,16 @@ in
       default = [ ];
       example = lib.literalExpression ''[ "''${healthGate}/bin/health-gate" ]'';
       description = ''
-        Command (absolute path first) that decides whether a freshly booted system is kept. It runs once after
-        multi-user.target on a boot on trial. Exit status 0 confirms; anything else leaves the system unconfirmed, and
-        the deadline restarts the machine. It must do its own waiting for services that need time.
+        Command (absolute path first) that decides whether a freshly booted system is kept. After multi-user.target on
+        a boot on trial it is run, again and again (healthRetrySeconds apart), until it exits with status 0, which
+        confirms. A system that never passes is restarted by the deadline.
       '';
+    };
+
+    healthRetrySeconds = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 30;
+      description = "Pause before the health check is asked again.";
     };
 
     initrdDeadline = lib.mkOption {
@@ -192,6 +230,9 @@ in
       tries = 1;
     };
     boot.loader.systemd-boot.extraInstallCommands = uncountProven;
+    # A specialisation is a spare entry of the SAME system. Sorted with the others it would be started right after its
+    # failed system, before the proven one; a later sort key puts every spare behind every main entry.
+    boot.loader.systemd-boot.sortKey = lib.mkIf config.isSpecialisation (lib.mkDefault "nixos-spare");
     boot.kernelParams = [ "panic=${toString cfg.panicSeconds}" ]
       ++ lib.optional (cfg.watchdogSeconds != null) "systemd.watchdog_sec=${toString cfg.watchdogSeconds}";
 
@@ -215,8 +256,15 @@ in
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
-        ExecStart = lib.escapeShellArgs cfg.healthCheck;
+        TimeoutStartSec = "infinity";
       };
+      # a late network or a slow service is no reason to give a good system up: only the deadline ends this
+      script = ''
+        until ${lib.escapeShellArgs cfg.healthCheck}; do
+          echo "nixboot-trial: not healthy yet, asking again"
+          ${coreutils}/sleep ${toString cfg.healthRetrySeconds}
+        done
+      '';
     };
 
     systemd.timers.nixboot-trial-deadline = deadlineTimer cfg.systemDeadline // {

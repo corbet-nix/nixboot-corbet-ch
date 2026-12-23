@@ -31,11 +31,13 @@ let
     imports = [ trialModule ];
     nixboot.trial = {
       enable = true;
-      healthCheck = [ "${pkgs.coreutils}/bin/test" "!" "-e" "/etc/health-red" ];
+      # "late": healthy only some time after the start, once the test says so
+      healthCheck = [ "${pkgs.runtimeShell}" "-c" "test ! -e /etc/health-red && { test ! -e /etc/health-late || test -e /run/health-late-ok; }" ];
       # long enough for a slow (emulated) start to confirm itself
       initrdDeadline = "4min";
       systemDeadline = "9min";
       panicSeconds = 5;
+      healthRetrySeconds = 5;
     };
   };
 
@@ -53,9 +55,7 @@ let
   }).config.system.build.toplevel;
 
   # an initrd that never reaches the real root
-  stuck = script: { config, ... }: {
-    boot.initrd.systemd.extraBin.systemd-ask-password = "${config.systemd.package}/bin/systemd-ask-password";
-    boot.initrd.systemd.services.stuck = {
+  stuckService = script: {
       wantedBy = [ "initrd.target" ];
       requiredBy = [ "initrd-root-fs.target" ];
       before = [ "sysroot.mount" "initrd-root-fs.target" ];
@@ -66,14 +66,26 @@ let
         StandardOutput = "journal+console";
       };
       inherit script;
-    };
+  };
+  stuck = script: { config, ... }: {
+    boot.initrd.systemd.extraBin.systemd-ask-password = "${config.systemd.package}/bin/systemd-ask-password";
+    boot.initrd.systemd.services.stuck = stuckService script;
   };
   hang = stuck "echo HANG-MARKER; sleep infinity";
+  # a new system with a spare entry (a specialisation), whose main entry alone hangs
+  spared = { lib, config, ... }: {
+    specialisation.generic-kernel.configuration.environment.etc."which".text = lib.mkForce "spared-spare";
+    boot.initrd.systemd.services.stuck = lib.mkIf (!config.isSpecialisation) (stuckService "echo SPARED-MARKER; sleep infinity");
+  };
 
   systems = {
     new = variant "new" { };
     new2 = variant "new2" { };
     red = variant "red" { environment.etc."health-red".text = ""; };
+    late = variant "late" { environment.etc."health-late".text = ""; };
+    spared = variant "spared" spared;
+    # every loader entry is worded anew, the proven system's too
+    renamed = variant "renamed" { system.nixos.distroName = "NixOS-reworded"; };
     hang = variant "hang" hang;
     # waits for a key that never comes
     nokey = variant "nokey" (stuck "echo NOKEY-MARKER; systemd-ask-password --timeout=0 'disk key:'");
@@ -276,5 +288,39 @@ pkgs.testers.runNixOSTest {
         switch("broken")
         restarts_by_itself("still in the initrd at the deadline", "new2")
         print("RESULT 11 initrd emergency: PASS")
+
+    with subtest("12: a new system with a spare entry: the second start is the proven system, not the spare"):
+        switch("spared")
+        fails_in_initrd_then_reset("SPARED-MARKER", "new2")
+        print("RESULT 12 spare entry: PASS")
+
+    with subtest("13: a system that becomes healthy late is still confirmed"):
+        switch("late")
+        reboot()
+        assert which() == "late"
+        machine.sleep(45)
+        machine.fail("systemctl is-active systemd-bless-boot.service")
+        machine.succeed("touch /run/health-late-ok")
+        confirmed()
+        reset()
+        assert which() == "late"
+        print("RESULT 13 late health: PASS")
+
+    with subtest("14: power cut while the loader writer has no entry left"):
+        target = systems["renamed"]
+        env = "--setenv=PATH=/run/current-system/sw/bin --collect"
+        machine.succeed("sync")
+        # stop the writer at the moment every entry of its own is gone, let the disk settle, cut the power
+        machine.succeed(f"systemd-run {env} --unit=cut sh -c 'while ls {entrydir}/nixos-* >/dev/null 2>&1; do :; done; pkill -STOP -f \"bin/systemd-boo[t]\"; sync; touch /root/stopped'")
+        machine.succeed(f"systemd-run {env} --unit=sw sh -c 'nix-env -p {profile} --set {target} && {target}/bin/switch-to-configuration boot'")
+        machine.wait_until_succeeds("test -e /root/stopped", timeout=600)
+        assert entries() == ["proven.conf"], entries()
+        machine.crash()
+        start()
+        assert which() == "late"
+        # the next switch gives the proven system its own entry back and drops the copy
+        switch("renamed")
+        assert "proven.conf" not in entries() and len(entries()) == 2, entries()
+        print("RESULT 14 cut while writing: PASS")
   '';
 }
