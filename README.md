@@ -154,8 +154,8 @@ with interrupts off, and a kexec or firmware that hangs after the restart call.
 | Option | Default | Meaning |
 |---|---|---|
 | `restartDeadline.enable` | `false` | Switch the above on. |
-| `restartDeadline.stopSeconds` | `300` | Job timeout of reboot.target. |
-| `restartDeadline.resetSeconds` | `420` | Forced reset this long after the restart began. |
+| `restartDeadline.stopSeconds` | `300` | Job timeout of reboot.target and kexec.target. |
+| `restartDeadline.resetSeconds` | `600` | Forced reset this long after the restart began; at least `stopSeconds` + 270. |
 
 ### `nixboot.bootCounting.*`
 

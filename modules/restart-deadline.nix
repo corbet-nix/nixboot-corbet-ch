@@ -13,6 +13,8 @@ let
   # static, so that the waiting process holds nothing on a disk that is about to be unmounted
   busybox = "${pkgs.pkgsStatic.busybox}/bin/busybox";
   dir = "/run/nixboot-restart-deadline";
+  # after the units: one sync (30 s at most while it makes no progress) and two kill rounds of 90 s, then unmounting
+  lastStage = 30 + 90 + 90 + 60;
 
   wait = pkgs.writeShellScript "nixboot-restart-deadline" ''
     ${busybox} mkdir -p ${dir}
@@ -40,18 +42,20 @@ in
 
     resetSeconds = lib.mkOption {
       type = lib.types.ints.positive;
-      default = 420;
-      description = "A machine that still runs this long after the restart began is reset at once, without sync or unmounting. Longer than stopSeconds.";
+      default = 600;
+      description = "A machine that still runs this long after the restart began is reset at once, without sync or unmounting. At least stopSeconds plus 270: systemd's last program needs that long for its sync, its two kill rounds and unmounting.";
     };
   };
 
   config = lib.mkIf cfg.enable {
     assertions = [{
-      assertion = cfg.resetSeconds > cfg.stopSeconds;
-      message = "nixboot.restartDeadline.resetSeconds must be longer than stopSeconds: units get their time to stop first.";
+      assertion = cfg.resetSeconds >= cfg.stopSeconds + lastStage;
+      message = "nixboot.restartDeadline.resetSeconds must be at least stopSeconds + ${toString lastStage}: units get their time to stop, then systemd's last program its sync, kill rounds and unmounting.";
     }];
 
     systemd.targets.reboot.unitConfig.JobTimeoutSec = lib.mkForce "${toString cfg.stopSeconds}s";
+    # the process starts with a kexec restart too, which has a limit of its own
+    systemd.targets.kexec.unitConfig.JobTimeoutSec = lib.mkForce "${toString cfg.stopSeconds}s";
 
     systemd.services.nixboot-restart-deadline = {
       description = "Reset the machine if this restart does not finish";
