@@ -310,8 +310,17 @@ pkgs.testers.runNixOSTest {
         target = systems["renamed"]
         env = "--setenv=PATH=/run/current-system/sw/bin --collect"
         machine.succeed("sync")
-        # stop the writer at the moment every entry of its own is gone, let the disk settle, cut the power
-        machine.succeed(f"systemd-run {env} --unit=cut sh -c 'while ls {entrydir}/nixos-* >/dev/null 2>&1; do :; done; pkill -STOP -f \"bin/systemd-boo[t]\"; sync; touch /root/stopped'")
+        # stop the writer at the moment every entry of its own is gone, let the disk settle, cut the power. The wait
+        # and the stop are shell builtins: the writer puts the first new entry down only milliseconds later
+        cut = "\n".join([
+            'until pid=$(pgrep -f "bin/systemd-boo[t]"); do :; done',
+            f'while set -- {entrydir}/nixos-*; [ -e "$1" ]; do :; done',
+            'kill -STOP $pid',
+            'sync',
+            'touch /root/stopped',
+        ])
+        machine.succeed(f"cat > /root/cut.sh <<'END'\n{cut}\nEND")
+        machine.succeed(f"systemd-run {env} --unit=cut sh /root/cut.sh")
         machine.succeed(f"systemd-run {env} --unit=sw sh -c 'nix-env -p {profile} --set {target} && {target}/bin/switch-to-configuration boot'")
         machine.wait_until_succeeds("test -e /root/stopped", timeout=600)
         assert entries() == ["proven.conf"], entries()
