@@ -139,6 +139,21 @@ switches swap off, after every process has ended. It applies to every swap unit 
 encrypted swap open. Nothing is stopped or restarted when it is switched on. A swap file on a file system that is
 unmounted at shutdown is still switched off with that file system.
 
+### `nixboot.restartDeadline.*`
+
+A restart always ends (`nixosModules.restartDeadline`, also part of the default module; it does not need
+`nixboot.enable`). Units get `stopSeconds` to stop. One process starts with the restart, survives systemd's last kill
+rounds and resets the machine through SysRq if it still runs after `resetSeconds`: a unit that does not stop, a last
+stage that stands still, a driver that hangs on the way down. It holds nothing on a disk, so it is not what keeps a file
+system from being unmounted. It has to be active in the system that is being left. Out of reach: a kernel that hangs
+with interrupts off, and a kexec or firmware that hangs after the restart call.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `restartDeadline.enable` | `false` | Switch the above on. |
+| `restartDeadline.stopSeconds` | `300` | Job timeout of reboot.target. |
+| `restartDeadline.resetSeconds` | `420` | Forced reset this long after the restart began. |
+
 ### `nixboot.bootCounting.*`
 
 | Option | Type | Default | Purpose |

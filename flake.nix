@@ -32,11 +32,14 @@
             ./modules/image-artifact.nix
             ./modules/lanzaboote-retention.nix
             ./modules/trial.nix
+            ./modules/restart-deadline.nix
             ./modules/shutdown-swap.nix
           ];
         };
         # The way back for a new system on systemd-boot (nixboot.trial.*), alone.
         trial = ./modules/trial.nix;
+        # A restart that hangs ends in a reset (nixboot.restartDeadline.*), alone.
+        restartDeadline = ./modules/restart-deadline.nix;
         # Swap stays on until every process has ended (nixboot.shutdown.keepSwap), alone.
         shutdownSwap = ./modules/shutdown-swap.nix;
         default = self.nixosModules.nixboot;
@@ -116,6 +119,10 @@
           # same systemd-stub credential without baking a device identity into a rescue image.
           tpm-ssh-credential-maintainer = self.lib.mkTpmSshCredential {
             pkgs = pkgsFor system;
+          };
+          restart-deadline-vm = import ./checks/restart-deadline.nix {
+            pkgs = pkgsFor system;
+            restartDeadlineModule = self.nixosModules.restartDeadline;
           };
           shutdown-swap-vm = import ./checks/shutdown-swap.nix {
             pkgs = pkgsFor system;
