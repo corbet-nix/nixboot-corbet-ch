@@ -32,10 +32,13 @@
             ./modules/image-artifact.nix
             ./modules/lanzaboote-retention.nix
             ./modules/trial.nix
+            ./modules/shutdown-swap.nix
           ];
         };
         # The way back for a new system on systemd-boot (nixboot.trial.*), alone.
         trial = ./modules/trial.nix;
+        # Swap stays on until every process has ended (nixboot.shutdown.keepSwap), alone.
+        shutdownSwap = ./modules/shutdown-swap.nix;
         default = self.nixosModules.nixboot;
       };
 
@@ -113,6 +116,10 @@
           # same systemd-stub credential without baking a device identity into a rescue image.
           tpm-ssh-credential-maintainer = self.lib.mkTpmSshCredential {
             pkgs = pkgsFor system;
+          };
+          shutdown-swap-vm = import ./checks/shutdown-swap.nix {
+            pkgs = pkgsFor system;
+            shutdownSwapModule = self.nixosModules.shutdownSwap;
           };
           boot-trial-vm = import ./checks/boot-trial.nix {
             pkgs = pkgsFor system;

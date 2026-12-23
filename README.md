@@ -130,6 +130,15 @@ The machine's garbage collection must not delete system generations on its own (
 `--delete-generations` would remove the proven one). If generations are kept from a build-time limit, leave room for
 three: during an unconfirmed boot the booted one is kept besides the two.
 
+### `nixboot.shutdown.keepSwap`
+
+Swap stays on while the machine goes down (`nixosModules.shutdownSwap`, also part of the default module; it does not
+need `nixboot.enable`; default `false`). systemd stops every swap beside the services, and swapoff then reads all of it
+back while programs that own it may still run: minutes, or a timeout. With the option, only systemd's last program
+switches swap off, after every process has ended. It applies to every swap unit and keeps the mapping of a randomly
+encrypted swap open. Nothing is stopped or restarted when it is switched on. A swap file on a file system that is
+unmounted at shutdown is still switched off with that file system.
+
 ### `nixboot.bootCounting.*`
 
 | Option | Type | Default | Purpose |
