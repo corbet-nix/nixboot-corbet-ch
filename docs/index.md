@@ -116,8 +116,12 @@ password agent. The host key is a TPM2-sealed systemd credential that
 across the one PCR change a Secure Boot key enrollment causes. Until that
 credential exists, or whenever TPM/PCR unseal fails, initrd SSH has no host
 identity and stays down; the local/IPMI console remains usable. There is no plaintext or
-ephemeral fallback. Remote unlock requires `boot.initrd.systemd.enable = true` and
-operator Secure Boot; a no-TPM device class leaves remote unlock disabled. See
+ephemeral fallback. Without a usable TPM no key is stored: the service says that remote
+unlock is off and leaves a sealed key alone, which opens again with the same fingerprint
+when the TPM comes back unchanged. A key that was never sealed is removed from the ESP,
+and the initrd refuses it. Remote unlock requires `boot.initrd.systemd.enable = true`,
+systemd 259 or newer in the initrd, and operator Secure Boot; a no-TPM device class leaves
+remote unlock disabled. See
 CONTRACT.md's B22–B23 for the full failure-mode reasoning, including the one
 `mkForce` this module needs to defend against a TPM dictionary-attack
 lockout.
@@ -215,7 +219,8 @@ reports and stops there — see CONTRACT.md's B25.
 NixOS remote-unlock host instantiates it automatically; a system-manager host
 can run the same package after a successful local boot so a shared rescue UKI
 gets a per-device PCR-bound SSH identity without embedding one in its image.
-Failure never creates a plaintext fallback.
+Failure never creates a plaintext fallback: without a TPM that seals, the package stores
+nothing, says so and succeeds.
 
 `plymouth.enable` widens this backend, on purpose, past what boots a machine to
 what a human sees while it does. The argument for putting a splash in a boot

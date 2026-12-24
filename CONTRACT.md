@@ -450,7 +450,19 @@ SELF-HEALINGLY (a real decrypt self-test against the live TPM/PCR state,
 not mere file existence — the gate required to survive a Secure Boot key
 enrollment). Before a credential exists, or when TPM/PCR unseal fails, sshd
 has no host identity and the remote channel stays down; no unpinned fallback
-is permitted. The sealed path also forces `Restart = "no"` on the initrd sshd unit (`mkForce`,
+is permitted. A host key is sealed or it does not exist. The service seals with
+`--with-key=tpm2`, never with `auto-initrd`: without a TPM, and also when the
+TPM does not answer, that mode writes systemd's null key, which everyone who
+holds the boot medium can open. Without a TPM that seals, the service stores
+nothing, leaves a sealed credential alone, says that remote unlock is off, and
+succeeds, so neither a boot nor a switch stops there. A credential that opens
+without the TPM was never sealed: the service removes it and its public half at
+once, with or without a TPM. The initrd does not rely on that. systemd by
+itself opens a null-key credential where the firmware reports no TPM or Secure
+Boot is off, so a second `ExecCondition` on the initrd sshd opens the delivered
+credential with `systemd-creds --refuse-null` (systemd 259 or newer, asserted)
+and sshd starts only if that succeeds. The sealed path also forces
+`Restart = "no"` on the initrd sshd unit (`mkForce`,
 the one write in this whole file that genuinely needs it rather than
 `mkOverride 500` — nixpkgs' own `initrd-ssh.nix` sets `Restart = "on-failure"`
 at *plain* priority, which `mkOverride 500` would lose to silently) so a
@@ -464,8 +476,11 @@ sshd is key-only) are each an assertion failure. `nixboot-verify`'s Check 8
 re-runs the seal service's own decrypt self-test post-boot and additionally
 confirms the decrypted key's fingerprint matches the one published for an
 operator to pin — a mismatch there would mean an operator trusting the
-wrong key on their next connection (`modules/nixboot.nix`, the
-`remoteUnlock` option group, the `ru.enable`-gated `config` blocks, and
+wrong key on their next connection. It fails a credential that was never
+sealed and warns when there is no usable TPM; it pulls the seal service in and
+runs after it, so a switch never judges a medium the service has yet to clean (`modules/nixboot.nix`, the
+`remoteUnlock` option group, the `ru.enable`-gated `config` blocks,
+`lib/mk-tpm-ssh-credential.nix`, `lib/ssh-credential-state.nix`, and
 nixboot-verify Check 8).
 
 **B23 — Remote unlock's systemd-credential writes cannot silently land nowhere.**
@@ -806,9 +821,10 @@ post-signature-tamper refusals in `checks/uki-signing.nix`).
 
 `checks/default.nix` is this repo's first automated test suite — eval-level
 assertions plus the build-level execution proofs described above (the boot
-entry registrar's idempotency, and both directions of the retention wrapper's
-firmware-handoff decision). `checks/tpm-ssh-credential.nix` and
-`checks/secure-boot-uki.nix` add the stateful VM proofs for swtpm and OVMF.
+entry registrar's idempotency, both directions of the retention wrapper's
+firmware-handoff decision, and B22 with the TPM absent, failing and back, where
+the real `systemd-creds` talks to a software TPM process).
+`checks/tpm-ssh-credential.nix` and `checks/secure-boot-uki.nix` add the stateful VM proofs for swtpm and OVMF.
 Remaining physical-hardware experiments are tracked in
 [`experiments/README.md`](experiments/README.md) and
 [`studies/README.md`](studies/README.md).

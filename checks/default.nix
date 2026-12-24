@@ -115,6 +115,8 @@ let
     ./check-secureboot-pkiBundle-inert-when-secureBoot-disabled.nix
     ./check-remoteunlock-enable-adds-tpm-driver-modules.nix
     ./check-remoteunlock-first-boot-denies-unpinned-identity.nix
+    ./check-remoteunlock-initrd-refuses-a-key-that-was-never-sealed.nix
+    ./check-remoteunlock-verify-waits-for-the-seal-service.nix
     ./check-remoteunlock-disabled-means-no-tpm-driver-modules.nix
     ./check-remoteunlock-sealed-without-systemd-initrd-eval-fails.nix
     ./check-remoteunlock-sealed-with-systemd-initrd-eval-succeeds.nix
@@ -154,6 +156,7 @@ in
   image-artifact-nixos-system = cfg-image-artifact.system.build.nixbootBootArtifact;
   register-boot-entry-idempotency = registerBootEntryIdempotencyTest;
   extra-entry-maintainer-builds = extraEntryMaintainerBuilds;
+  ssh-credential-states = import ./ssh-credential-states.nix fixtures;
   lanzaboote-retention-installs = retentionInstallsTest;
   lanzaboote-retention-refuses = retentionRefusesTest;
 }

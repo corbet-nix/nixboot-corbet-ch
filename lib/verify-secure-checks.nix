@@ -108,9 +108,18 @@
               # exactly the class of bug this module exists to catch before the
               # next boot, not after.
               ${lib.optionalString ru.enable ''
+                # Decrypting proves nothing about a key that was never sealed: without a TPM
+                # systemd opens that one as well. So this is asked first. No usable TPM is a
+                # WARN and not a FAIL: remote unlock is off, and no boot setting declined.
+                ${import ./ssh-credential-state.nix { inherit (pkgs) systemd; }}
                 cred="${credEspPath}"
                 pub="${pubEspPath}"
-                if [ -f "$cred" ]; then
+                if [ -f "$cred" ] && unsealed "$cred"; then
+                  echo "FAIL  remoteUnlock: $cred was NEVER SEALED -- it opens without the TPM, so everyone who held the boot medium can read the private SSH host key. The initrd refuses it. Never pin $pub; restarting nixboot-seal-hostkey removes both"
+                  fail=1
+                elif ! tpm_usable; then
+                  echo "WARN  remoteUnlock: there is no usable TPM 2.0 -- unlocking over SSH in the initrd is OFF until the TPM is back. No key is made meanwhile, and a sealed one is left alone"
+                elif [ -f "$cred" ]; then
                   tmpkey="$(mktemp -t nixboot-verify-hostkey-XXXXXX)"
                   if ${pkgs.systemd}/bin/systemd-creds decrypt --tpm2-device=${ru.tpm2.device} --name=${credName} "$cred" "$tmpkey" >/dev/null 2>&1; then
                     if [ -f "$pub" ]; then
@@ -130,7 +139,7 @@
                   fi
                   shred -u "$tmpkey" 2>/dev/null || rm -f "$tmpkey"
                 else
-                  echo "PASS  remoteUnlock: $cred does not exist yet -- initrd SSH is correctly unavailable until a console boot seals the stable identity"
+                  echo "WARN  remoteUnlock: $cred does not exist although the TPM is there -- unlocking over SSH in the initrd is OFF. nixboot-seal-hostkey runs before this check; its log says why it stored no key"
                 fi
               ''}
               ${lib.optionalString (!ru.enable) ''

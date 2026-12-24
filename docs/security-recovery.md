@@ -161,8 +161,10 @@ After the update:
 2. If only the normal generation fails, boot the signed rescue entry, repair
    the generation, and keep data locked until its passphrase is requested.
 3. If an optional TPM-sealed initrd SSH identity cannot unseal, use the local
-   or BMC passphrase path. Re-seal the SSH identity after the trusted system
-   is running; do not change any data LUKS keyslot.
+   or BMC passphrase path. If the update switched the TPM off, switch it on
+   again: the sealed identity was kept and opens again, with the same
+   fingerprint, while PCR 7 is unchanged. Otherwise re-seal the SSH identity
+   after the trusted system is running; do not change any data LUKS keyslot.
 4. If the Secure Boot key policy is gone or disabled, do not enter the data
    passphrase. Restore the operator key policy from recovery media, verify
    it in firmware, then boot the signed system or rescue entry.

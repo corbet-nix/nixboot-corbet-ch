@@ -314,6 +314,12 @@ in
               message = "nixboot.remoteUnlock.enable is set but remoteUnlock.authorizedKeys is empty -- initrd sshd is key-only, so nothing could ever answer the unlock prompt over the network.";
             }
             {
+              # An older systemd-creds does not know --refuse-null. The initrd's condition for sshd would fail on
+              # every boot, and remote unlock would be off without a word.
+              assertion = !ru.enable || lib.versionAtLeast (lib.getVersion config.boot.initrd.systemd.package) "259";
+              message = "nixboot.remoteUnlock.enable needs systemd 259 or newer in the initrd: only from there on can systemd-creds refuse an SSH host key that was never sealed (--refuse-null).";
+            }
+            {
               # The sealed path's `LoadCredentialEncrypted`
               # / credential-aware `preStart` / `boot.initrd.systemd.storePaths` do
               # live entirely under `boot.initrd.systemd.services.*`, a tree nixpkgs'

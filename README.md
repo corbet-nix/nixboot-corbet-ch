@@ -439,6 +439,7 @@ Each attribute under `checks.x86_64-linux` verifies one of the following.
 | `image-disk` | Builds a systemd-repart image from the real NixOS system and checks partitions, ESP contents, Nix store state, and the store-registration unit. |
 | `pki-archive-tools` | Contract test for the PKI encrypt, decrypt, and sign tools. |
 | `tpm-ssh-credential-maintainer` | The shared TPM-sealed initrd SSH credential maintainer package. |
+| `ssh-credential-states` | Runs the maintainer, `nixboot-verify`'s Check 8 and the initrd sshd's conditions with the real `systemd-creds` and a software TPM process: without a usable TPM nothing is stored and a sealed key stays; a key that was never sealed is refused by the initrd and removed; a TPM that comes back unchanged keeps the fingerprint. |
 | `tpm-ssh-credential-vm` | QEMU VM with a virtual TPM: seals an identity, proves an unchanged PCR keeps it, proves a PCR change invalidates it, and proves one reseal restores it. |
 | `two-phase-uki-signing` | Builds a UKI, produces a signing request, signs and verifies it with a synthetic PKI, and rejects a wrong db certificate or bytes changed after signing. |
 | `secure-boot-uki-vm` | QEMU with OVMF and an enrolled custom key boots a signed UKI under firmware-enforced Secure Boot and confirms the embedded `init=` reached the command line. |

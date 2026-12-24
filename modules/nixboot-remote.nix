@@ -29,6 +29,8 @@ let
     pcrs = ru.tpm2.pcrs;
     tpm2Device = ru.tpm2.device;
   };
+  # The initrd's own systemd: its libraries are in the initrd already.
+  initrdSystemdCreds = "${config.boot.initrd.systemd.package}/bin/systemd-creds";
 in
 {
   options.nixboot = {
@@ -208,7 +210,7 @@ in
           '';
 
           # sshd inherits the stub-provided credential by name and TPM2-decrypts
-          # it (`--with-key=auto-initrd`, sealed below). Failure semantics
+          # it (`--with-key=tpm2`, sealed below). Failure semantics
           # (systemd's exec-credential.c) are load-bearing here:
           #   - credential DELIVERED + decrypts        -> boot 2+ normal path,
           #     stable identity.
@@ -220,6 +222,9 @@ in
           #   - credential MISSING (genuine first boot)  -> sshd has no host
           #     identity and remote unlock remains unavailable until stage 2
           #     seals one after a console boot.
+          #   - credential DELIVERED but NEVER SEALED (systemd's null key) ->
+          #     systemd itself may accept it, the second ExecCondition below
+          #     does not: no SSH.
           boot.initrd.systemd.services.sshd.serviceConfig.LoadCredentialEncrypted = [ credName ];
 
           # LoadCredentialEncrypted deliberately treats a genuinely missing credential as empty.
@@ -232,8 +237,18 @@ in
           #   missing (first boot) -> cleanly skipped, no listener;
           #   present + valid      -> non-empty key, sshd starts;
           #   present + invalid    -> credential setup hard-fails before this condition.
-          boot.initrd.systemd.services.sshd.serviceConfig.ExecCondition =
-            "${pkgs.coreutils}/bin/test -s %d/${credName}";
+          #
+          # "Valid" is not enough. Where the firmware reports no TPM, or Secure Boot is off, systemd also opens a
+          # credential that was never sealed. The private key of such a credential can be read by everyone who held
+          # the boot medium, and everyone who held it can have put it there: an SSH prompt with that key would hand
+          # them the passphrase. So the second condition opens the delivered credential once more and refuses the
+          # null key. It writes to /dev/null, never to stdout: that is the journal. sshd has no mount namespace of
+          # its own, which would hide @encrypted.
+          boot.initrd.systemd.services.sshd.serviceConfig.ExecCondition = [
+            "${pkgs.coreutils}/bin/test -s %d/${credName}"
+            "${initrdSystemdCreds} --refuse-null --name=${credName} decrypt /run/credentials/@encrypted/${credName} /dev/null"
+          ];
+          boot.initrd.systemd.storePaths = [ initrdSystemdCreds ];
 
           # ── BOUND THE FAILED-UNSEAL HAMMER (the DA-lockout defense) ──
           # nixpkgs' initrd-ssh module (nixos/modules/system/boot/initrd-ssh.nix,
@@ -269,9 +284,12 @@ in
 
           # ── Stage-2 seal service (SELF-HEALING) ──────────────────────────────
           # Generates the ed25519 key and TPM2-seals it into the ESP's
-          # loader/credentials/ dir with `--with-key=auto-initrd` (TPM2-only key
+          # loader/credentials/ dir with `--with-key=tpm2` (TPM2-only key
           # derivation -- the /var credential secret is not available in the
-          # initrd) bound to `remoteUnlock.tpm2.pcrs`. `esp.mountPoint` is
+          # initrd) bound to `remoteUnlock.tpm2.pcrs`. Without a TPM that seals
+          # it makes no key, leaves a sealed one alone, says that remote unlock
+          # is off and succeeds; a key that was never sealed it removes at
+          # once. `esp.mountPoint` is
           # already mounted in stage 2 (nixboot never mounts it itself, but a
           # host with remoteUnlock.enable = true necessarily has it up by
           # multi-user.target), so this is a plain file write. From here on the
@@ -310,13 +328,19 @@ in
           };
 
           # nixboot-verify reads the sealed credential back (Check 8, in its
-          # script) -- order it after this so a normal boot always reads a
-          # freshly-(re)sealed .cred rather than racing it. `after`, not
-          # `requires`/`wants`: a failed seal should still let the rest of
-          # verify's checks run, not vanish along with this unit.
-          systemd.services.nixboot-verify.after = lib.mkIf cfg.verify.enable [
-            "nixboot-seal-hostkey.service"
-          ];
+          # script) -- order it after this so it always reads a
+          # freshly-(re)sealed .cred rather than racing it. `after` alone is
+          # not enough: a switch starts the units it changed one by one, in no
+          # fixed order, and systemd holds a start back only for a unit that
+          # already has a job. Verify could then read a key that was never
+          # sealed just before the seal service removes it, and its FAIL would
+          # roll back the very switch that brings the repair. `wants` puts both
+          # into one transaction. Not `requires`: a failed seal should still
+          # let the rest of verify's checks run, not vanish along with this unit.
+          systemd.services.nixboot-verify = lib.mkIf cfg.verify.enable {
+            wants = [ "nixboot-seal-hostkey.service" ];
+            after = [ "nixboot-seal-hostkey.service" ];
+          };
         })
   ]);
 }
