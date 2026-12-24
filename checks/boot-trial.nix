@@ -78,6 +78,20 @@ let
     boot.initrd.systemd.services.stuck = lib.mkIf (!config.isSpecialisation) (stuckService "echo SPARED-MARKER; sleep infinity");
   };
 
+  # A restart that stands still: systemd's last program has sent its kill signals and waits for this hook, which stops
+  # the process that would end it after 90 s.
+  standsStill = { pkgs, ... }: {
+    nixboot.restartDeadline = { enable = true; stopSeconds = 90; resetSeconds = 360; };
+    systemd.shutdown.stands-still = standHook;
+    boot.initrd.systemd.contents."/etc/systemd/system-shutdown/stands-still".source = standHook;
+    boot.initrd.systemd.storePaths = [ pkgs.runtimeShell "${pkgs.coreutils}/bin/sleep" ];
+  };
+  standHook = pkgs.writeShellScript "stands-still" ''
+    echo STANDS-STILL-MARKER > /dev/kmsg
+    kill -STOP $PPID
+    exec ${pkgs.coreutils}/bin/sleep infinity
+  '';
+
   systems = {
     new = variant "new" { };
     new2 = variant "new2" { };
@@ -87,6 +101,8 @@ let
     # every loader entry is worded anew, the proven system's too
     renamed = variant "renamed" { system.nixos.distroName = "NixOS-reworded"; };
     hang = variant "hang" hang;
+    redstill = variant "redstill" { imports = [ standsStill ]; environment.etc."health-red".text = ""; };
+    hangstill = variant "hangstill" { imports = [ standsStill hang ]; };
     # waits for a key that never comes
     nokey = variant "nokey" (stuck "echo NOKEY-MARKER; systemd-ask-password --timeout=0 'disk key:'");
     # the initrd ends in emergency mode
@@ -260,6 +276,14 @@ pkgs.testers.runNixOSTest {
         switch("nokey")
         restarts_by_itself("still in the initrd at the deadline", "new2")
         print("RESULT 7 no disk key: PASS")
+
+    with subtest("7b: the restart by which a deadline leaves a failed system stands still: the forced reset"):
+        for name, in_system in (("redstill", True), ("hangstill", False)):
+            seen = machine.get_console_log().count("STANDS-STILL-MARKER")
+            switch(name)
+            restarts_by_itself("forcing the reset", "new2", reaches_userland=in_system)
+            assert machine.get_console_log().count("STANDS-STILL-MARKER") > seen, name
+            print(f"RESULT 7b {name}: PASS")
 
     with subtest("8: five unconfirmed systems with the same fault: one failure"):
         for n in range(1, 6):

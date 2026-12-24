@@ -23,6 +23,16 @@ let
   esp = if (loader.xbootldrMountPoint or null) != null then loader.xbootldrMountPoint else config.boot.loader.efi.efiSysMountPoint;
   systemctl = "${config.systemd.package}/bin/systemctl";
 
+  # `systemctl --force reboot` goes past reboot.target, which is what starts the forced reset of restart-deadline.nix.
+  # Without it a restart that hangs would keep a machine down that nobody can reset. In the system the deadline starts
+  # that reset itself; the initrd has no such unit, there the deadline waits on and does it.
+  forced = config.nixboot.restartDeadline;
+  startReset = lib.optionalString forced.enable "${coreutils}/timeout 10 ${systemctl} start nixboot-restart-deadline.service || true\n";
+  resetAfterwards = lib.optionalString forced.enable (" || true\n" + ''
+    sleep ${toString forced.resetSeconds}
+    echo "<2>nixboot: the restart did not finish within ${toString forced.resetSeconds} s, forcing the reset" > /dev/kmsg
+    echo b > /proc/sysrq-trigger'');
+
   # A default or preferred entry stored in the firmware outranks what loader.conf says once the newest system is
   # marked bad (LoaderEntryPreferred even before), and is followed without looking at the boot counter. Both stay empty.
   clearFirmwareDefault = ''
@@ -162,6 +172,8 @@ let
   };
 in
 {
+  imports = [ ./restart-deadline.nix ];
+
   options.nixboot.trial = {
     enable = lib.mkEnableOption "one boot for every new system, a confirmation by health check and the way back to the last proven one";
 
@@ -290,7 +302,7 @@ in
           exit 0
         fi
         echo "nixboot-trial: not confirmed in time, restarting"
-        ${systemctl} --force reboot
+        ${startReset}${systemctl} --force reboot
       '';
     };
 
@@ -306,7 +318,7 @@ in
       unitConfig = {
         DefaultDependencies = false;
         IgnoreOnIsolate = true;
-      };
+      } // lib.optionalAttrs forced.enable { SurviveFinalKillSignal = true; };
       serviceConfig = {
         Type = "oneshot";
         StandardOutput = "journal+console";
@@ -314,7 +326,7 @@ in
       script = ''
         ${firstTry}
         echo "nixboot-trial: still in the initrd at the deadline, restarting"
-        systemctl --force reboot
+        systemctl --force reboot${resetAfterwards}
       '';
     };
   };

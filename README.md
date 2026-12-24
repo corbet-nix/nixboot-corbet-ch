@@ -150,7 +150,8 @@ A restart always ends (`nixosModules.restartDeadline`, also part of the default 
 rounds and resets the machine through SysRq if it still runs after `resetSeconds`: a unit that does not stop, a last
 stage that stands still, a driver that hangs on the way down. It holds nothing on a disk, so it is not what keeps a file
 system from being unmounted. It has to be active in the system that is being left. Out of reach: a kernel that hangs
-with interrupts off, and a kexec or firmware that hangs after the restart call.
+with interrupts off, and a kexec or firmware that hangs after the restart call. The restart by which the deadlines of
+`nixboot.trial` leave a failed system is covered too.
 
 | Option | Default | Meaning |
 |---|---|---|
