@@ -334,7 +334,7 @@ pkgs.testers.runNixOSTest {
             "is not whole": f"truncate -s -1 {limine}/kernels/*bzImage",
             "the default entry is 9": f"sed -i 's/^default_entry: .*/default_entry: 9/' {conf}",
             "does not hold the initrd secrets of today": (
-                f"rm -f /run/s; {systems['nokey']}/append-initrd-secrets /run/s; s=$(ls {limine}/kernels/*{name}-secrets); cp /run/s $s; "
+                f"rm -f /run/s; {systems['nokey']}/append-initrd-secrets /run/s; s=$(grep -om1 'kernels/[^#]*{name}-secrets' {conf}); cp /run/s {limine}/$s; "
                 f"sed -i \"s/\\({name}-secrets\\)#[0-9a-f]*/\\1#$(b2sum < /run/s | cut -d' ' -f1)/\" {conf}"
             ),
         }
