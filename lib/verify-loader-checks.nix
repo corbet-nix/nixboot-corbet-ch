@@ -10,6 +10,7 @@
   cfg,
   isSystemdBootFamily,
   isLimine,
+  limineReadBack,
 }:
 ''
               # ── Check 1: loader identity, the "masked/enabled loader state" check ──
@@ -83,6 +84,13 @@
                 fi
                 if [ -f "$esp/limine.conf" ]; then
                   echo "WARN  loader.program = limine: $esp/limine.conf ALSO exists -- limine's fixed search order means $esp/limine/limine.conf (checked above) wins today, but this shadowed file would become the ACTIVE config the moment that one disappears, with no warning from limine itself. Remove it."
+                fi
+              ''}${lib.optionalString cfg.verify.limine ''
+                # What the next cold start will find.
+                if system="$(${lib.getExe limineReadBack})"; then
+                  echo "PASS  verify.limine: the next start gives $system, its files are whole and its initrd secrets are the ones of today"
+                else
+                  fail=1
                 fi
               ''}
               ${lib.optionalString (cfg.loader.program == "none") ''

@@ -160,6 +160,10 @@
             inherit nixpkgs system;
             trialModule = self.nixosModules.trial;
           };
+          limine-read-back = import ./checks/limine-read-back.nix {
+            pkgs = pkgsFor system;
+            inherit nixpkgs system;
+          };
           tpm-ssh-credential-vm = import ./checks/tpm-ssh-credential.nix {
             pkgs = pkgsFor system;
             inherit (self.lib) mkTpmSshCredential;

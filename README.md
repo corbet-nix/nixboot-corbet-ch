@@ -218,6 +218,7 @@ Each attribute is one maintained, non-default UKI.
 | Option | Type | Default | Purpose |
 |---|---|---|---|
 | `verify.enable` | bool | `true` | Run `nixboot-verify` after boot and log PASS/FAIL/SKIP per managed knob. |
+| `verify.limine` | bool | `false` | Read limine's menu back after every installation, which fails if it is not right, and in `nixboot-verify`: the first entry is the installed system, every file it names is there and whole, its initrd secrets are today's. By hand: `nixboot-verify-limine [SYSTEM]`. Not read: the loader's own files. |
 
 ### `nixboot.imageArtifact.*`
 
@@ -447,6 +448,7 @@ Each attribute under `checks.x86_64-linux` verifies one of the following.
 | `ssh-credential-states` | Runs the maintainer, `nixboot-verify`'s Check 8 and the initrd sshd's conditions with the real `systemd-creds` and a software TPM process: without a usable TPM nothing is stored and a sealed key stays; a key that was never sealed is refused by the initrd and removed; a TPM that comes back unchanged keeps the fingerprint. |
 | `tpm-ssh-credential-vm` | QEMU VM with a virtual TPM: seals an identity, proves an unchanged PCR keeps it, proves a PCR change invalidates it, and proves one reseal restores it. |
 | `two-phase-uki-signing` | Builds a UKI, produces a signing request, signs and verifies it with a synthetic PKI, and rejects a wrong db certificate or bytes changed after signing. |
+| `limine-read-back` | `nixboot-verify-limine` without a VM, against both menu layouts of nixpkgs' installer: every cut or missing file, wrong entry and changed key is refused. |
 | `secure-boot-uki-vm` | QEMU with OVMF and an enrolled custom key boots a signed UKI under firmware-enforced Secure Boot and confirms the embedded `init=` reached the command line. |
 
 How they are run:

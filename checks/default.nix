@@ -107,6 +107,7 @@ let
     ./check-limine-fileChecksums-unset-leaves-nixpkgs-defaults.nix
     ./check-fileChecksums-without-limine-eval-fails.nix
     ./check-trial-deadlines-start-the-forced-reset.nix
+    ./check-verify-limine-reads-the-menu-back.nix
     ./check-secureboot-pkiBundle-reaches-lanzaboote-stable.nix
     ./check-secureboot-keySource-stable-leaves-autoGenerateKeys-off.nix
     ./check-secureboot-keySource-stable-does-not-touch-generate-sb-keys.nix

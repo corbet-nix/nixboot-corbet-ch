@@ -28,8 +28,12 @@ let
     credEspPath
     pubEspPath
     ;
+  limineReadBack = import ../lib/mk-limine-read-back.nix {
+    inherit pkgs;
+    esp = cfg.esp.mountPoint;
+  };
   loaderChecks = import ../lib/verify-loader-checks.nix {
-    inherit pkgs lib cfg isSystemdBootFamily isLimine;
+    inherit pkgs lib cfg isSystemdBootFamily isLimine limineReadBack;
   };
   espChecks = import ../lib/verify-esp-checks.nix {
     inherit pkgs lib cfg;
@@ -53,8 +57,28 @@ in
         NEXT boot, by which point the box may not come back up at all.
       '';
     };
+
+    verify.limine = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Read back what the next cold start through Limine will find: the default entry is the installed system, every
+        file it names is there and whole, and its initrd secrets are the ones this machine has now. Asked after every
+        installation of the loader, which fails if the answer is no, and by nixboot-verify after every start. Puts the
+        command `nixboot-verify-limine` on PATH.
+      '';
+    };
   };
   config = lib.mkIf cfg.enable (lib.mkMerge [
+    (lib.mkIf cfg.verify.limine {
+      assertions = [{
+        assertion = isLimine;
+        message = "nixboot.verify.limine reads limine's menu back but loader.program = \"${cfg.loader.program}\". Drop it, or switch loader.program to \"limine\".";
+      }];
+      environment.systemPackages = [ limineReadBack ];
+      # $1 is the system the installer was called with
+      boot.loader.limine.extraInstallCommands = ''${lib.getExe limineReadBack} "$1" > /dev/null'';
+    })
     {
           systemd.services.nixboot-verify = lib.mkIf cfg.verify.enable {
             description = "nixboot: read every managed boot knob back and report what actually took";
