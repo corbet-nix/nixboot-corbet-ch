@@ -447,8 +447,9 @@ itself.
 ## Checks
 
 All tests have their names under `legacyPackages.x86_64-linux`. Those named `*-vm`, except `tpm-ssh-credential-vm`, run
-on demand only: they start virtual machines, so they are not in `checks`, and neither `nix flake check` nor a CI job runs
-them. A CI run names them as `NOT run`. Start one by hand, on a machine with `/dev/kvm`, after a change of what it tests.
+on demand only: they start virtual machines, so they are not in `checks`, and neither `nix flake check` nor a CI job
+runs them. The CI job of `.ci/ccid.toml` evaluates each one, without building it, and a CI run names them as `NOT run`.
+Start one by hand, on a machine with `/dev/kvm`, after a change of what it tests.
 
 Each attribute under `checks.x86_64-linux` verifies one of the following.
 
