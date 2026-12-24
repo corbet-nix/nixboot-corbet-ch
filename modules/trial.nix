@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-# modules/trial.nix -- a way back from a new system that does not come up, on NixOS with systemd-boot.
+# modules/trial.nix -- a way back from a new system that does not come up, on NixOS.
 #
-# Every new system gets ONE boot (boot counting). It is confirmed only when the machine's own health check passes
-# (boot-complete.target, then systemd-bless-boot). Unconfirmed, a timer in the initrd or in the system restarts the
-# machine, and the loader takes the system that last booted successfully. Only that system and the newest one stay
-# bootable. Stands alone: it does not need `nixboot.enable`.
+# With systemd-boot every new system gets ONE boot (boot counting). It is confirmed only when the machine's own health
+# check passes (boot-complete.target, then systemd-bless-boot). Unconfirmed, a timer in the initrd or in the system
+# restarts the machine, and the loader takes the system that last booted successfully. Only that system and the newest
+# one stay bootable. Stands alone: it does not need `nixboot.enable`.
+#
+# Limine counts nothing: trial-kexec.nix has the way back there. The health check and the deadlines here serve both.
 #
 # Out of reach: a frozen kernel (no timer runs), and a failure of the loader itself.
 { config, options, lib, pkgs, ... }:
@@ -22,6 +24,12 @@ let
   loader = config.boot.loader.systemd-boot;
   esp = if (loader.xbootldrMountPoint or null) != null then loader.xbootldrMountPoint else config.boot.loader.efi.efiSysMountPoint;
   systemctl = "${config.systemd.package}/bin/systemctl";
+
+  # What puts a start on trial, and what says that the trial is over.
+  byKexec = config.boot.loader.limine.enable;
+  onTrial = if byKexec then { ConditionKernelCommandLine = "nixboot.trial"; } else { ConditionPathExists = countVar; };
+  healthy = "/run/nixboot-trial-healthy";
+  confirmed = if byKexec then "[ -e ${healthy} ]" else "${systemctl} is-active --quiet systemd-bless-boot.service";
 
   # `systemctl --force reboot` goes past reboot.target, which is what starts the forced reset of restart-deadline.nix.
   # Without it a restart that hangs would keep a machine down that nobody can reset. In the system the deadline starts
@@ -150,7 +158,7 @@ let
 
   # tries = 1: "+0-1" in the started file's name is the first and only try. A later start of the same entry (nothing
   # else left to start) has another count and is not restarted again, so there is no restart loop.
-  firstTry = ''
+  firstTry = lib.optionalString (!byKexec) ''
     case "$(${coreutils}/tr -d '\0' < ${countVar})" in
       *+0-1.conf) ;;
       *) exit 0 ;;
@@ -163,8 +171,7 @@ let
       DefaultDependencies = false;
       # survive emergency mode: that is one of the states to leave
       IgnoreOnIsolate = true;
-      ConditionPathExists = countVar;
-    };
+    } // onTrial;
     timerConfig = {
       OnBootSec = after;
       AccuracySec = "1s";
@@ -172,10 +179,10 @@ let
   };
 in
 {
-  imports = [ ./restart-deadline.nix ];
+  imports = [ ./trial-kexec.nix ./restart-deadline.nix ];
 
   options.nixboot.trial = {
-    enable = lib.mkEnableOption "one boot for every new system, a confirmation by health check and the way back to the last proven one";
+    enable = lib.mkEnableOption "one boot for every new system (with Limine: for one started by `nixboot-kexec`), a confirmation by health check and the way back to the last proven one";
 
     healthCheck = lib.mkOption {
       type = lib.types.listOf lib.types.str;
@@ -227,9 +234,9 @@ in
     assertions = [
       {
         # boot.initrd.systemd.enable is gone on newer nixpkgs (every initrd is systemd's): read it only while it is live
-        assertion = config.boot.loader.systemd-boot.enable
+        assertion = (config.boot.loader.systemd-boot.enable || byKexec)
           && (!(options.boot.initrd.systemd.enable.visible or true) || config.boot.initrd.systemd.enable);
-        message = "nixboot.trial needs boot.loader.systemd-boot and the systemd initrd (boot.initrd.systemd.enable).";
+        message = "nixboot.trial needs boot.loader.systemd-boot or boot.loader.limine, and the systemd initrd (boot.initrd.systemd.enable).";
       }
       {
         assertion = cfg.healthCheck != [ ];
@@ -251,9 +258,9 @@ in
     systemd.settings.Manager.RuntimeWatchdogSec = lib.mkIf (cfg.watchdogSeconds != null) (lib.mkOverride 1100 "${toString cfg.watchdogSeconds}s");
     boot.initrd.systemd.settings.Manager.RuntimeWatchdogSec = lib.mkIf (cfg.watchdogSeconds != null) (lib.mkOverride 1100 "${toString cfg.watchdogSeconds}s");
 
-    system.preSwitchChecks.nixbootTrialKeep = keepTwo;
+    system.preSwitchChecks = lib.mkIf (!byKexec) { nixbootTrialKeep = keepTwo; };
 
-    systemd.services.nixboot-trial-firmware = {
+    systemd.services.nixboot-trial-firmware = lib.mkIf (!byKexec) {
       description = "Keep the firmware free of a stored default boot entry";
       wantedBy = [ "multi-user.target" ];
       serviceConfig.Type = "oneshot";
@@ -265,7 +272,7 @@ in
       requiredBy = [ "boot-complete.target" ];
       before = [ "boot-complete.target" ];
       after = [ "multi-user.target" ];
-      unitConfig.ConditionPathExists = countVar;
+      unitConfig = onTrial;
       restartIfChanged = false;
       stopIfChanged = false;
       serviceConfig = {
@@ -280,6 +287,7 @@ in
           ${coreutils}/sleep ${toString cfg.healthRetrySeconds}
         done
       '';
+      postStart = lib.mkIf byKexec "${coreutils}/touch ${healthy}";
     };
 
     systemd.timers.nixboot-trial-deadline = deadlineTimer cfg.systemDeadline // {
@@ -298,7 +306,7 @@ in
       };
       script = ''
         ${firstTry}
-        if ${systemctl} is-active --quiet systemd-bless-boot.service; then
+        if ${confirmed}; then
           exit 0
         fi
         echo "nixboot-trial: not confirmed in time, restarting"
@@ -306,7 +314,7 @@ in
       '';
     };
 
-    boot.initrd.systemd.storePaths = [ "${coreutils}/tr" ];
+    boot.initrd.systemd.storePaths = lib.optional (!byKexec) "${coreutils}/tr";
     boot.initrd.systemd.timers.nixboot-trial-deadline = lib.recursiveUpdate (deadlineTimer cfg.initrdDeadline) {
       wantedBy = [ "initrd.target" "sysinit.target" ];
       # gone before the switch to the real root; the system has its own deadline

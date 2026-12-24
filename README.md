@@ -108,16 +108,38 @@ facts; nixboot never mounts or creates the ESP.
 
 ### `nixboot.trial.*`
 
-The way back from a new system that does not come up, on NixOS with systemd-boot and the systemd initrd
+The way back from a new system that does not come up, on NixOS with systemd-boot or Limine and the systemd initrd
 (`nixosModules.trial`, also part of the default module; it does not need `nixboot.enable`).
 
-Every new system gets one boot. It is kept only when `healthCheck` passes after multi-user.target; otherwise a timer
-(one in the initrd, one in the system) restarts the machine and the loader takes the last system that booted
-successfully. A kernel panic restarts by itself. Only that system and the newest one stay bootable, and no default entry
-stays stored in the firmware. The proven system's entry carries no counter, also when the loader writes it anew, so one
-bad start cannot lose the way back. While the loader is written that entry has a copy (`proven.conf`), and a
-specialisation is sorted behind every main entry, so a spare of the failed system is not tried before the proven one.
+With systemd-boot every new system gets one boot. It is kept only when `healthCheck` passes after multi-user.target;
+otherwise a timer (one in the initrd, one in the system) restarts the machine and the loader takes the last system that
+booted successfully. A kernel panic restarts by itself. Only that system and the newest one stay bootable, and no
+default entry stays stored in the firmware. The proven system's entry carries no counter, also when the loader writes it
+anew, so one bad start cannot lose the way back. While the loader is written that entry has a copy (`proven.conf`), and
+a specialisation is sorted behind every main entry, so a spare of the failed system is not tried before the proven one.
 A frozen kernel is out of reach: it needs a reset from outside.
+
+Limine counts no boots. There a system is on trial when `nixboot-kexec [SYSTEM]` started it (default: what the system
+profile names); an ordinary switch or restart is no trial. The command starts SYSTEM by kexec, with its initrd secrets,
+and leaves the boot partition alone, so every restart and every power cycle gives the old system. The same health check
+and deadlines apply. Only after the check has passed is the system written to the boot partition and read back there
+(as `verify.limine` does). Until then `switch-to-configuration switch` and `boot` are refused. If the installation fails,
+the old system is written again (`not installed`), and the machine stays up with the new one until its next restart.
+
+`nixboot-kexec` refuses with status 3 and a reason on stderr, and nothing has changed: also when the way back is not
+whole, or is a system without `nixboot.trial`: the first system that has it is installed by an ordinary switch.
+`nixboot-kexec --check [SYSTEM]` asks the same questions, loads the kernel and unloads it again: status 0 or 3, no restart
+and no record.
+
+Other programs may read the outcome in `/var/lib/nixboot/trial.json`; the path and these words stay. `system` is the
+system that was started, `previous` the one before it, `result` one of `running`, `good`, `fell back` and
+`not installed`, `why` the reason (from the journal, which has to be persistent for that). No file: never tried.
+
+- A start that hangs before its initrd without a kernel panic still needs a power cycle.
+- A power cut while the boot partition is written gives the old or the new system, except in the moment in which the
+  loader itself is replaced: with a new version of Limine, and with UEFI and `loader.fileChecksums = "enforce"` always.
+- The health check is part of the start: it must not wait for the start to end (`systemctl is-system-running --wait`).
+- Switch on `restartDeadline` too: it ends a way down that hangs, before the kexec and at the deadline.
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -129,8 +151,8 @@ A frozen kernel is out of reach: it needs a reset from outside.
 | `trial.panicSeconds` | `30` | The kernel's `panic=`. |
 | `trial.watchdogSeconds` | `60` | `RuntimeWatchdogSec` (initrd too), for machines with a hardware watchdog; the machine's own value wins, `null` leaves it out. |
 
-The machine's garbage collection must not delete system generations on its own (`--delete-older-than` and
-`--delete-generations` would remove the proven one). If generations are kept from a build-time limit, leave room for
+With systemd-boot the machine's garbage collection must not delete system generations on its own (`--delete-older-than`
+and `--delete-generations` would remove the proven one). If generations are kept from a build-time limit, leave room for
 four: two publications inside one trial leave the proven system, the booted one on trial, the current and the incoming
 one. With fewer the loader leaves out the proven system, which has the lowest number.
 
@@ -448,7 +470,11 @@ Each attribute under `checks.x86_64-linux` verifies one of the following.
 | `ssh-credential-states` | Runs the maintainer, `nixboot-verify`'s Check 8 and the initrd sshd's conditions with the real `systemd-creds` and a software TPM process: without a usable TPM nothing is stored and a sealed key stays; a key that was never sealed is refused by the initrd and removed; a TPM that comes back unchanged keeps the fingerprint. |
 | `tpm-ssh-credential-vm` | QEMU VM with a virtual TPM: seals an identity, proves an unchanged PCR keeps it, proves a PCR change invalidates it, and proves one reseal restores it. |
 | `two-phase-uki-signing` | Builds a UKI, produces a signing request, signs and verifies it with a synthetic PKI, and rejects a wrong db certificate or bytes changed after signing. |
+| `boot-trial-vm` | QEMU with OVMF and systemd-boot: a new system that hangs, panics, has no key, is unhealthy or loses power falls back to the proven one; a healthy one stays. |
+| `boot-trial-kexec-vm` | The same with Limine under SeaBIOS and `nixboot-kexec`, with a LUKS key in the initrd secrets; power cuts while the boot partition is written; `verify.limine` against a cut file, a wrong entry and an old key. |
 | `limine-read-back` | `nixboot-verify-limine` without a VM, against both menu layouts of nixpkgs' installer: every cut or missing file, wrong entry and changed key is refused. |
+| `restart-deadline-vm` | A clean restart is not cut short; one that hangs in a unit, a mount or systemd's last program ends in a reset. |
+| `shutdown-swap-vm` | A restart with memory swapped out, with and without `shutdown.keepSwap`. |
 | `secure-boot-uki-vm` | QEMU with OVMF and an enrolled custom key boots a signed UKI under firmware-enforced Secure Boot and confirms the embedded `init=` reached the command line. |
 
 How they are run:
@@ -482,6 +508,7 @@ runs `nix flake check --all-systems --keep-going --print-build-logs`.
 | `modules/extra-entries.nix` | `nixboot.extraEntries.*`: secondary UKIs, history, and optional NVRAM registration. |
 | `modules/image-artifact.nix`, `modules/image-disk.nix`, `modules/image-store-registration.nix` | Checked offline artifact and complete systemd-repart disk. |
 | `modules/lanzaboote-retention.nix` | Capacity-accounted `lzbt` wrapper. |
+| `modules/trial.nix`, `modules/trial-kexec.nix`, `modules/restart-deadline.nix`, `modules/shutdown-swap.nix` | The way back from a new system that does not come up, a restart that always ends, swap during shutdown. |
 | `modules/firmware-tools.nix`, `modules/tool-options.nix` | Shared `nixboot.firmware.*` and `nixboot.tools.*` options. |
 | `modules/system-manager-systemd-boot.nix`, `modules/system-manager-loader.nix`, `modules/system-manager-cutover.nix` | The staged native systemd-boot/UKI backend. |
 | `lib/` | Builders for UKIs, signing, PKI archives, TPM credentials, offline artifacts, the NVRAM registrar, retention, verification scripts, and shared boot facts. |

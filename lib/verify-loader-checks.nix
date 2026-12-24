@@ -86,8 +86,10 @@
                   echo "WARN  loader.program = limine: $esp/limine.conf ALSO exists -- limine's fixed search order means $esp/limine/limine.conf (checked above) wins today, but this shadowed file would become the ACTIVE config the moment that one disappears, with no warning from limine itself. Remove it."
                 fi
               ''}${lib.optionalString cfg.verify.limine ''
-                # What the next cold start will find.
-                if system="$(${lib.getExe limineReadBack})"; then
+                # What the next cold start will find. On trial the ESP names the system before this one on purpose.
+                if grep -qw 'nixboot\.trial' /proc/cmdline; then
+                  echo "SKIP  verify.limine: this start is on trial, $esp still names the system before it"
+                elif system="$(${lib.getExe limineReadBack})"; then
                   echo "PASS  verify.limine: the next start gives $system, its files are whole and its initrd secrets are the ones of today"
                 else
                   fail=1

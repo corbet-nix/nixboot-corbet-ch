@@ -36,7 +36,7 @@
             ./modules/shutdown-swap.nix
           ];
         };
-        # The way back for a new system on systemd-boot (nixboot.trial.*), alone.
+        # The way back for a new system on systemd-boot or Limine (nixboot.trial.*), alone.
         trial = ./modules/trial.nix;
         # A restart that hangs ends in a reset (nixboot.restartDeadline.*), alone.
         restartDeadline = ./modules/restart-deadline.nix;
@@ -159,6 +159,11 @@
             pkgs = pkgsFor system;
             inherit nixpkgs system;
             trialModule = self.nixosModules.trial;
+          };
+          boot-trial-kexec-vm = import ./checks/boot-trial-kexec.nix {
+            pkgs = pkgsFor system;
+            inherit nixpkgs system;
+            nixbootModule = self.nixosModules.nixboot;
           };
           limine-read-back = import ./checks/limine-read-back.nix {
             pkgs = pkgsFor system;
