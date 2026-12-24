@@ -3,12 +3,13 @@
 # later system is delivered to it the way a receiver does it (nix-env --set, switch-to-configuration).
 { pkgs, nixpkgs, system, trialModule }:
 let
-  common = { lib, config, ... }: {
+  common = { lib, config, options, ... }: {
     virtualisation.useBootLoader = true;
     virtualisation.useEFIBoot = true;
     virtualisation.memorySize = 2048;
     virtualisation.cores = 2;
-    boot.initrd.systemd.enable = true;
+    # nixpkgs removed the switch on newer releases: set it only where it is still an option
+    boot.initrd.systemd = lib.optionalAttrs (options.boot.initrd.systemd.enable.visible or true) { enable = true; };
     boot.loader.systemd-boot.enable = true;
     boot.loader.systemd-boot.configurationLimit = 3;
     boot.loader.efi.canTouchEfiVariables = true;

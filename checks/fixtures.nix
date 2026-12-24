@@ -122,11 +122,11 @@ let
   # in a throw); reading config.assertions is passive and proves nothing on its own.
   evalFailsBuild =
     extraConfig:
-    !(builtins.tryEval (builtins.seq (evalFor extraConfig).system.build.toplevel true)).success;
+    !(builtins.tryEval (builtins.seq (evalFor extraConfig).system.build.toplevel.drvPath true)).success;
 
   evalBareFailsBuild =
     extraConfig:
-    !(builtins.tryEval (builtins.seq (evalForBare extraConfig).config.system.build.toplevel true))
+    !(builtins.tryEval (builtins.seq (evalForBare extraConfig).config.system.build.toplevel.drvPath true))
     .success;
 
   # The messages of the assertions that FAILED in a bare evaluation. Reading them proves the
