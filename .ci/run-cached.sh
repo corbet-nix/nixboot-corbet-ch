@@ -43,6 +43,7 @@ nix --version
 moon --version
 proto --version
 nix flake metadata --no-update-lock-file
+trap 'bash .ci/not-run.sh' EXIT
 for check in ${CHECKS//,/ }; do
   "$CCID_BIN" cached --repo "$PWD" --check "$check"
   test -s ".ccid/results/$check.jsonl"

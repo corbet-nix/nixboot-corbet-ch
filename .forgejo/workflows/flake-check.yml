@@ -32,3 +32,6 @@ jobs:
         run: |
           set -eu
           nix flake check --all-systems --keep-going --print-build-logs
+      - name: Name the tests that did not run
+        if: always()
+        run: bash .ci/not-run.sh

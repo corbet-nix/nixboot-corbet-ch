@@ -76,6 +76,13 @@
         mkSystemdBootArtifact = import ./lib/mk-systemd-boot-artifact.nix;
         mkEfiDiskImageVerifier = import ./lib/mk-efi-disk-image-verifier.nix;
         mkEfiDiskImageCheck = import ./lib/mk-efi-disk-image-check.nix;
+
+        # The tests that start virtual machines: every one named *-vm. No CI job starts them; a CI run names them as
+        # NOT run (.ci/not-run.sh). By hand, on a machine with /dev/kvm: nix build -L .#NAME
+        # The one exception still gates: tpm-ssh-credential-vm.
+        checkSets.on-demand = builtins.filter (
+          name: nixpkgs.lib.hasSuffix "-vm" name && name != "tpm-ssh-credential-vm"
+        ) (builtins.attrNames self.legacyPackages.x86_64-linux);
       };
 
       packages = forAllSystems (system: {
@@ -84,6 +91,26 @@
         };
       });
 
+      # What `nix flake check` builds, here and in CI: every test below except those on demand. A test that needs a
+      # virtual machine and is not named *-vm fails the evaluation, so none starts by accident.
+      checks = forAllSystems (
+        system:
+        builtins.mapAttrs (
+          name: check:
+          let
+            # a NixOS test shows its machines and not the features it needs
+            startsVm = check ? nodes || builtins.elem "kvm" (check.requiredSystemFeatures or [ ]);
+          in
+          if startsVm && name != "tpm-ssh-credential-vm" then
+            throw "the check ${name} starts a virtual machine: name it ${name}-vm, so that it runs on demand only"
+          else
+            check
+        ) (removeAttrs self.legacyPackages.${system} self.lib.checkSets.on-demand)
+      );
+
+      # Every test by its name. Not under `checks`, because `nix flake check` builds all there is; of this output it
+      # builds nothing.
+      #
       # Property tests plus sandboxed image and VM checks; no lanzaboote input (the
       # lanzaboote fixtures compose a bare stand-in option module, and the "bare"
       # fixtures compose nothing to prove non-lanzaboote hosts need no such
@@ -95,7 +122,7 @@
       # nixarch's own checks/default.nix uses for its system-manager
       # modules, since no real system-manager flake input is worth pulling
       # in just to prove an option surface renders correctly).
-      checks = forAllSystems (
+      legacyPackages = forAllSystems (
         system:
         (import ./checks {
           pkgs = pkgsFor system;

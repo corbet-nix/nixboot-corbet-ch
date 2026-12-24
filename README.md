@@ -422,6 +422,10 @@ itself.
 
 ## Checks
 
+All tests have their names under `legacyPackages.x86_64-linux`. Those named `*-vm`, except `tpm-ssh-credential-vm`, run
+on demand only: they start virtual machines, so they are not in `checks`, and neither `nix flake check` nor a CI job runs
+them. A CI run names them as `NOT run`. Start one by hand, on a machine with `/dev/kvm`, after a change of what it tests.
+
 Each attribute under `checks.x86_64-linux` verifies one of the following.
 
 | Check | What it verifies |
@@ -453,6 +457,9 @@ nix flake check
 # one check on its own
 nix build .#checks.x86_64-linux.eval-tests
 
+# one test on demand; which there are: nix eval --json .#lib.checkSets.on-demand
+nix build -L .#boot-trial-vm
+
 # multi-architecture evaluation and all system checks (heavy)
 nix flake check --all-systems --keep-going --print-build-logs
 ```
@@ -466,7 +473,7 @@ runs `nix flake check --all-systems --keep-going --print-build-logs`.
 
 | Path | Purpose |
 |---|---|
-| `flake.nix` | Flake entry point: modules, `lib`, `packages`, `checks`, `formatter`. |
+| `flake.nix` | Flake entry point: modules, `lib`, `packages`, `checks`, all tests by name (`legacyPackages`), `formatter`. |
 | `modules/nixboot.nix` | NixOS entry module; imports the other option modules and holds the shared assertions and warnings. |
 | `modules/nixboot-loader.nix`, `modules/nixboot-esp.nix`, `modules/nixboot-secure.nix`, `modules/nixboot-remote.nix`, `modules/nixboot-verify.nix` | NixOS option groups for loader, ESP/generations, Secure Boot/tools, remote unlock, and verification. |
 | `modules/extra-entries.nix` | `nixboot.extraEntries.*`: secondary UKIs, history, and optional NVRAM registration. |
