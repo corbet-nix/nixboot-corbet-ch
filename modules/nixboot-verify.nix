@@ -32,6 +32,20 @@ let
     inherit pkgs;
     esp = cfg.esp.mountPoint;
   };
+  # nixpkgs' installer replaces limine-bios.sys and then ignores whether `limine bios-install` could write the boot
+  # sectors. Limine starts nothing when the two are of different builds. So they are written once more and the status is
+  # taken; Limine leaves them in memory, hence the sync.
+  limineOptions = config.boot.loader.limine;
+  biosSectors = lib.optionalString (limineOptions.biosSupport && limineOptions.biosDevice != "nodev") ''
+    { ${lib.getExe' limineOptions.package "limine"} bios-install ${
+      lib.escapeShellArgs (
+        [ limineOptions.biosDevice ]
+        ++ lib.optional (limineOptions.partitionIndex != null) (toString limineOptions.partitionIndex)
+        ++ lib.optional limineOptions.force "--force"
+      )
+    } && ${pkgs.coreutils}/bin/sync ${lib.escapeShellArg limineOptions.biosDevice}; } \
+      || { echo "FAIL  limine: the boot sectors of ${limineOptions.biosDevice} could not be written, the next start may find no loader" >&2; exit 1; }
+  '';
   loaderChecks = import ../lib/verify-loader-checks.nix {
     inherit pkgs lib cfg isSystemdBootFamily isLimine limineReadBack;
   };
@@ -65,7 +79,8 @@ in
         Read back what the next cold start through Limine will find: the default entry is the installed system, every
         file it names is there and whole, and its initrd secrets are the ones this machine has now. Asked after every
         installation of the loader, which fails if the answer is no, and by nixboot-verify after every start. Puts the
-        command `nixboot-verify-limine` on PATH.
+        command `nixboot-verify-limine` on PATH. With `loader.biosDevice` the installation also fails when Limine's
+        boot sectors cannot be written, which nixpkgs' installer ignores.
       '';
     };
   };
@@ -77,7 +92,7 @@ in
       }];
       environment.systemPackages = [ limineReadBack ];
       # $1 is the system the installer was called with
-      boot.loader.limine.extraInstallCommands = ''${lib.getExe limineReadBack} "$1" > /dev/null'';
+      boot.loader.limine.extraInstallCommands = biosSectors + ''${lib.getExe limineReadBack} "$1" > /dev/null'';
     })
     {
           systemd.services.nixboot-verify = lib.mkIf cfg.verify.enable {

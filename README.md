@@ -218,7 +218,7 @@ Each attribute is one maintained, non-default UKI.
 | Option | Type | Default | Purpose |
 |---|---|---|---|
 | `verify.enable` | bool | `true` | Run `nixboot-verify` after boot and log PASS/FAIL/SKIP per managed knob. |
-| `verify.limine` | bool | `false` | Read limine's menu back after every installation, which fails if it is not right, and in `nixboot-verify`: the first entry is the installed system, every file it names is there and whole, its initrd secrets are today's. By hand: `nixboot-verify-limine [SYSTEM]`. Not read: the loader's own files. |
+| `verify.limine` | bool | `false` | Read limine's menu back after every installation, which fails if it is not right, and in `nixboot-verify`: the first entry is the installed system, every file it names is there and whole, its initrd secrets are today's. By hand: `nixboot-verify-limine [SYSTEM]`. Not read: the loader's own files. With `loader.biosDevice` the installation also fails when the boot sectors cannot be written, which nixpkgs' installer ignores. |
 
 ### `nixboot.imageArtifact.*`
 
